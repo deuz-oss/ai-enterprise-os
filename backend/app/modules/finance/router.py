@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.pagination import PageParams, set_total
+from app.core.pagination import SEARCH_MAX_LEN, PageParams, set_total
 from app.core.permissions import FINANCE_ROLES, PAYMENT_REQUEST_ROLES
 from app.core.security import (
     get_current_user,
@@ -137,11 +137,18 @@ def list_invoices(
     response: Response,
     status_filter: InvoiceStatus | None = Query(None, alias="status"),
     client_id: str | None = Query(None),
+    q: str | None = Query(None, max_length=SEARCH_MAX_LEN),
     page: PageParams = Depends(),
     db: Session = Depends(get_db),
 ):
+    """`q`: cari nomor invoice, nomor faktur pajak, atau nama klien."""
     rows, total = service.list_invoices_page(
-        db, status=status_filter, client_id=client_id, limit=page.limit, offset=page.offset
+        db,
+        status=status_filter,
+        client_id=client_id,
+        q=q,
+        limit=page.limit,
+        offset=page.offset,
     )
     set_total(response, total)
     return rows

@@ -20,6 +20,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
+from app.core.money import to_money
 from app.core.tenancy import TenantMixin
 
 
@@ -77,8 +78,8 @@ class TenantSubscription(TenantMixin, Base):
     tier: Mapped[SubscriptionTier] = mapped_column(
         Enum(SubscriptionTier, native_enum=False, length=20)
     )
-    monthly_fee: Mapped[float] = mapped_column(Numeric(14, 2))
-    included_budget: Mapped[float] = mapped_column(Numeric(14, 2))
+    monthly_fee: Mapped[Decimal] = mapped_column(Numeric(14, 2))
+    included_budget: Mapped[Decimal] = mapped_column(Numeric(14, 2))
     cycle_start_day: Mapped[int] = mapped_column(default=1)
     auto_renew: Mapped[bool] = mapped_column(default=True)
     status: Mapped[SubscriptionStatus] = mapped_column(
@@ -122,14 +123,14 @@ class TenantBudgetCycle(TenantMixin, Base):
     subscription_id: Mapped[UUID] = mapped_column(ForeignKey("tenant_subscriptions.id"), index=True)
     period_start: Mapped[date] = mapped_column(Date())
     period_end: Mapped[date] = mapped_column(Date())
-    included_budget: Mapped[float] = mapped_column(Numeric(14, 2))
-    consumed: Mapped[float] = mapped_column(Numeric(14, 2), default=0)
+    included_budget: Mapped[Decimal] = mapped_column(Numeric(14, 2))
+    consumed: Mapped[Decimal] = mapped_column(Numeric(14, 2), default=Decimal(0))
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     @property
-    def remaining(self) -> float:
-        return float(self.included_budget) - float(self.consumed)
+    def remaining(self) -> Decimal:
+        return to_money(self.included_budget) - to_money(self.consumed)
 
 
 class TenantBillingProfile(TenantMixin, Base):
@@ -220,10 +221,10 @@ class TenantCreditAccount(TenantMixin, Base):
     __table_args__ = (UniqueConstraint("tenant_id", name="uq_credit_account_tenant"),)
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
-    balance: Mapped[float] = mapped_column(Numeric(14, 2), default=0)
+    balance: Mapped[Decimal] = mapped_column(Numeric(14, 2), default=Decimal(0))
     auto_reload_enabled: Mapped[bool] = mapped_column(default=False)
-    auto_reload_threshold: Mapped[float | None] = mapped_column(Numeric(14, 2), default=None)
-    auto_reload_amount: Mapped[float] = mapped_column(Numeric(14, 2), default=100_000)
+    auto_reload_threshold: Mapped[Decimal | None] = mapped_column(Numeric(14, 2), default=None)
+    auto_reload_amount: Mapped[Decimal] = mapped_column(Numeric(14, 2), default=Decimal(100_000))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
@@ -270,11 +271,11 @@ class CreditTransaction(TenantMixin, Base):
     type: Mapped[CreditTransactionType] = mapped_column(
         Enum(CreditTransactionType, native_enum=False, length=30), index=True
     )
-    amount: Mapped[float] = mapped_column(Numeric(14, 2))
+    amount: Mapped[Decimal] = mapped_column(Numeric(14, 2))
     ref_event: Mapped[str] = mapped_column(String(80))
     ref_entity_type: Mapped[str | None] = mapped_column(String(50), default=None)
     ref_entity_id: Mapped[str | None] = mapped_column(String(100), default=None)
-    balance_after: Mapped[float] = mapped_column(Numeric(14, 2))
+    balance_after: Mapped[Decimal] = mapped_column(Numeric(14, 2))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     receipt_id: Mapped[UUID | None] = mapped_column(ForeignKey("billing_receipts.id"), default=None)
 
@@ -315,7 +316,7 @@ class PaymentIntent(TenantMixin, Base):
     tier: Mapped[SubscriptionTier | None] = mapped_column(
         Enum(SubscriptionTier, native_enum=False, length=20), default=None
     )
-    amount: Mapped[float] = mapped_column(Numeric(14, 2))
+    amount: Mapped[Decimal] = mapped_column(Numeric(14, 2))
     provider_invoice_id: Mapped[str] = mapped_column(String(120), index=True)
     status: Mapped[PaymentIntentStatus] = mapped_column(
         Enum(PaymentIntentStatus, native_enum=False, length=20),

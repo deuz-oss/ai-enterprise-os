@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, Query, Response, UploadFile
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.pagination import set_total
+from app.core.pagination import SEARCH_MAX_LEN, set_total
 from app.core.permissions import ATTENDANCE_ROLES, ATTENDANCE_SELFIE_ROLES
 from app.core.security import get_current_user, require_roles
 from app.modules.attendance import service
@@ -32,6 +32,7 @@ def list_records(
     year: int = Query(...),
     month: int = Query(..., ge=1, le=12),
     employee_id: str | None = Query(None),
+    q: str | None = Query(None, max_length=SEARCH_MAX_LEN, description="Nama atau NIK karyawan"),
     # Kalender absensi butuh SEMUA record sebulan dalam satu respons, jadi
     # batasnya jauh di atas list lain (±650 karyawan x 31 hari). Di atas itu
     # frontend memberi peringatan "terpotong" dari X-Total-Count.
@@ -46,6 +47,7 @@ def list_records(
         year=year,
         month=month,
         employee_id=employee_id,
+        q=q,
         limit=limit,
         offset=offset,
     )
@@ -79,6 +81,20 @@ async def import_csv(
         "updated": result.updated,
         "failed": [f.model_dump() for f in result.failed],
     }
+
+
+@router.post("/import/preview", response_model=dict)
+async def import_preview(
+    file: UploadFile,
+    db: Session = Depends(get_db),
+    _user=Depends(get_current_user),
+    _role=Depends(require_roles(*ATTENDANCE_ROLES)),
+):
+    """Triase CSV sebelum diterapkan: tidak menulis apa pun (audit §15 #3)."""
+    from app.core.csv_upload import read_csv_text
+    from app.modules.attendance.triage import triage_text
+
+    return triage_text(db, await read_csv_text(file))
 
 
 @router.post("/summaries/{summary_id}/validate")

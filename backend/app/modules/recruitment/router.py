@@ -3,7 +3,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.pagination import PageParams, set_total
+from app.core.pagination import SEARCH_MAX_LEN, PageParams, set_total
 from app.core.permissions import RECRUITMENT_ROLES
 from app.core.security import get_current_user, require_roles
 from app.modules.audit.schemas import AuditLogOut
@@ -271,6 +271,7 @@ def list_placements(
     job_order_id: str | None = None,
     placement_status: PlacementStatus | None = None,
     candidate_id: str | None = None,
+    q: str | None = Query(None, max_length=SEARCH_MAX_LEN, description="Nama kandidat/job order"),
     page: PageParams = Depends(),
     db: Session = Depends(get_db),
 ):
@@ -279,6 +280,7 @@ def list_placements(
         job_order_id=job_order_id,
         status=placement_status,
         candidate_id=candidate_id,
+        q=q,
         limit=page.limit,
         offset=page.offset,
     )

@@ -10,7 +10,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.database import parse_uuid
-from app.core.pagination import paginate
+from app.core.pagination import paginate, search_filter
 from app.modules import audit
 from app.modules.presales.models import (
     ActivityType,
@@ -235,8 +235,15 @@ def create_quotation(db: Session, *, user, payload: QuotationCreate) -> Quotatio
     return quotation
 
 
-def _quotations_stmt(lead_id: str | None, status: QuotationStatus | None):
+def _quotations_stmt(lead_id: str | None, status: QuotationStatus | None, q: str | None = None):
     stmt = select(Quotation).order_by(Quotation.created_at.desc())
+    cond = search_filter(q, Company.name)
+    if cond is not None:
+        stmt = (
+            stmt.join(Lead, Quotation.lead_id == Lead.id)
+            .join(Company, Lead.company_id == Company.id)
+            .where(cond)
+        )
     if lead_id is not None:
         stmt = stmt.where(Quotation.lead_id == parse_uuid(lead_id))
     if status is not None:
@@ -254,11 +261,12 @@ def list_quotations_page(
     db: Session,
     lead_id: str | None = None,
     status: QuotationStatus | None = None,
+    q: str | None = None,
     *,
     limit: int,
     offset: int = 0,
 ) -> tuple[list[Quotation], int]:
-    return paginate(db, _quotations_stmt(lead_id, status), limit, offset)
+    return paginate(db, _quotations_stmt(lead_id, status, q), limit, offset)
 
 
 def get_quotation(db: Session, quotation_id: str) -> Quotation:
@@ -508,8 +516,15 @@ def create_agreement(db: Session, *, user, payload: AgreementCreate) -> Agreemen
     return agreement
 
 
-def _agreements_stmt(lead_id: str | None, status: AgreementStatus | None):
+def _agreements_stmt(lead_id: str | None, status: AgreementStatus | None, q: str | None = None):
     stmt = select(Agreement).order_by(Agreement.created_at.desc())
+    cond = search_filter(q, Company.name)
+    if cond is not None:
+        stmt = (
+            stmt.join(Lead, Agreement.lead_id == Lead.id)
+            .join(Company, Lead.company_id == Company.id)
+            .where(cond)
+        )
     if lead_id is not None:
         stmt = stmt.where(Agreement.lead_id == parse_uuid(lead_id))
     if status is not None:
@@ -527,11 +542,12 @@ def list_agreements_page(
     db: Session,
     lead_id: str | None = None,
     status: AgreementStatus | None = None,
+    q: str | None = None,
     *,
     limit: int,
     offset: int = 0,
 ) -> tuple[list[Agreement], int]:
-    return paginate(db, _agreements_stmt(lead_id, status), limit, offset)
+    return paginate(db, _agreements_stmt(lead_id, status, q), limit, offset)
 
 
 def get_agreement(db: Session, agreement_id: str) -> Agreement:

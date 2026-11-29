@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from app.core import errors
 from app.core.database import parse_uuid
 from app.core.money import ZERO, round_rupiah, to_decimal
-from app.core.pagination import paginate
+from app.core.pagination import paginate, search_filter
 from app.modules import audit
 from app.modules.clients.models import Client
 from app.modules.finance.models import (
@@ -279,8 +279,11 @@ def generate_invoice(
     return invoice
 
 
-def _invoices_stmt(status: InvoiceStatus | None, client_id: str | None):
+def _invoices_stmt(status: InvoiceStatus | None, client_id: str | None, q: str | None = None):
     stmt = select(Invoice).order_by(Invoice.created_at.desc())
+    cond = search_filter(q, Invoice.invoice_no, Invoice.tax_invoice_no, Client.name)
+    if cond is not None:
+        stmt = stmt.join(Client, Invoice.client_id == Client.id).where(cond)
     if status is not None:
         stmt = stmt.where(Invoice.status == status)
     if client_id:
@@ -298,11 +301,12 @@ def list_invoices_page(
     db: Session,
     status: InvoiceStatus | None = None,
     client_id: str | None = None,
+    q: str | None = None,
     *,
     limit: int,
     offset: int = 0,
 ) -> tuple[list[Invoice], int]:
-    return paginate(db, _invoices_stmt(status, client_id), limit, offset)
+    return paginate(db, _invoices_stmt(status, client_id, q), limit, offset)
 
 
 def get_invoice(db: Session, invoice_id: str) -> Invoice:

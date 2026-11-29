@@ -25,6 +25,16 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { EMPLOYEE_LOOKUP_LIMIT, useEmployeeLookup } from "../api/employees";
 import { api, downloadFile, formatDateTime, formatRupiah, previewFile } from "../api/client";
 import { useClientOptions } from "../api/lookups";
+import { useTabParam } from "../lib/tabParam";
+import {
+  nextStep,
+  PAYROLL_STEP_KEYS,
+  PAYROLL_STEP_PARAM,
+  PAYROLL_STEPS,
+  prevStep,
+  stepSectionClass,
+  type PayrollStep,
+} from "../lib/payrollSteps";
 
 interface EmployeeRow {
   id: string;
@@ -84,6 +94,77 @@ function runStepIndex(r: RunRow): number {
     default: // draft / client_rejected
       return hasSlips ? 1 : 0;
   }
+}
+
+/** Navigasi langkah Payroll di layar sempit (< md); di desktop tidak tampil. */
+function PayrollStepNav({
+  step,
+  onChange,
+  badges,
+}: {
+  step: PayrollStep;
+  onChange: (s: PayrollStep) => void;
+  badges: Partial<Record<PayrollStep, number>>;
+}) {
+  return (
+    <nav
+      aria-label="Langkah payroll"
+      // Tidak sticky: <main> memakai overflow-x-auto sehingga sticky tidak
+      // menempel ke viewport; navigasi bawah ("Lanjut") menutup celahnya.
+      className="border-b pb-2 md:hidden"
+      style={{ borderColor: "var(--border)" }}
+    >
+      <ol className="grid grid-cols-4 gap-1">
+        {PAYROLL_STEPS.map((s, i) => {
+          const active = s.key === step;
+          const badge = badges[s.key];
+          return (
+            <li key={s.key}>
+              <button
+                type="button"
+                onClick={() => onChange(s.key)}
+                aria-current={active ? "step" : undefined}
+                className={`flex min-h-[44px] w-full flex-col items-center justify-center rounded-lg px-1 text-xs font-medium ${
+                  active ? "bg-[var(--accent)] text-[var(--accent-contrast)]" : "text-[var(--text-muted)]"
+                }`}
+              >
+                <span>
+                  {i + 1}. {s.label}
+                  {badge ? (
+                    <span className="ml-1 rounded-full bg-[var(--danger)] px-1.5 text-[10px] text-white">
+                      {badge}
+                    </span>
+                  ) : null}
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ol>
+    </nav>
+  );
+}
+
+function PayrollStepFooter({ step, onChange }: { step: PayrollStep; onChange: (s: PayrollStep) => void }) {
+  const prev = prevStep(step);
+  const next = nextStep(step);
+  const label = (k: PayrollStep) => PAYROLL_STEPS.find((s) => s.key === k)?.label;
+  return (
+    <div className="flex items-center justify-between gap-2 md:hidden">
+      {prev ? (
+        <button type="button" className="btn-secondary min-h-[44px]" onClick={() => onChange(prev)}>
+          ← {label(prev)}
+        </button>
+      ) : (
+        <span />
+      )}
+      {next && (
+        <button type="button" className="btn min-h-[44px]" onClick={() => onChange(next)}>
+          Lanjut: {label(next)} →
+        </button>
+      )}
+    </div>
+  );
 }
 
 function RunSteps({ run }: { run: RunRow }) {
@@ -676,6 +757,12 @@ export default function Payroll() {
   // Dulu hardcode { year: 2026, month: 8 } -- halaman selalu terbuka di Agustus 2026.
   const [period, setPeriod] = useState(currentPeriod);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
+  // Audit 2026-11-11 Phase 4: alur per langkah di layar sempit (?langkah=).
+  const [step, setStepRaw] = useTabParam<PayrollStep>(PAYROLL_STEP_KEYS, "siapkan", PAYROLL_STEP_PARAM);
+  const setStep = (s: PayrollStep) => {
+    setStepRaw(s);
+    window.scrollTo({ top: 0 });
+  };
   const [runType, setRunType] = useState<"internal" | "proyek">("internal");
   const [createClientId, setCreateClientId] = useState("");
   const [clientLink, setClientLink] = useState<{ link: string; expires: string } | null>(null);
@@ -1032,7 +1119,12 @@ export default function Payroll() {
         <div className="flex flex-wrap items-center gap-2">
           {renderNextAction(r)}
           <button
-            onClick={() => setSelectedRunId(r.id)}
+            onClick={() => {
+              setSelectedRunId(r.id);
+              // Di layar sempit slip ada di langkah berikutnya; di desktop
+              // `?langkah=` tidak berpengaruh pada tampilan.
+              if (window.matchMedia("(max-width: 767px)").matches) setStep("slip");
+            }}
             className="btn-ghost text-xs"
             title="Lihat slip gaji & grid Saltab run ini"
           >
@@ -1123,7 +1215,9 @@ export default function Payroll() {
         subtext={`${activeEmployees.length} karyawan aktif · ${runs?.length ?? 0} run tercatat`}
         showRangePicker={false}
         actions={
-        <div className="flex items-center gap-2">
+        // flex-wrap: di 390 px pemilih jenis & tombol Run Payroll dulu
+        // terdorong keluar layar (terpotong oleh overflow-x halaman).
+        <div className="flex flex-wrap items-center gap-2">
           <PeriodPicker value={period} onChange={setPeriod} label="periode payroll" />
           <select
             value={runType}
@@ -1203,6 +1297,13 @@ export default function Payroll() {
         }
       />
 
+      <PayrollStepNav
+        step={step}
+        onChange={setStep}
+        badges={{ siapkan: totalAnomalies || undefined, slip: negativeNetPaySlips.length || undefined }}
+      />
+
+      <div className={stepSectionClass("siapkan", step)}>
       {employeesTruncated && (
         <PreflightAlert
           title="Data karyawan terpotong"
@@ -1221,7 +1322,14 @@ export default function Payroll() {
             .filter((v): v is string => Boolean(v))
             .join(", ")}
           actionLabel={`Lihat ${totalAnomalies} Kasus`}
-          onAction={() => infoCardsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })}
+          onAction={() => {
+            setStepRaw("laporan");
+            // Tunggu langkah Laporan tampil (layar sempit) sebelum menggulir.
+            window.setTimeout(
+              () => infoCardsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }),
+              0
+            );
+          }}
           onDismiss={() => setAlertDismissed(true)}
         />
       )}
@@ -1283,6 +1391,9 @@ export default function Payroll() {
         </div>
       </div>
 
+      </div>
+
+      <div className={stepSectionClass("run", step)}>
       {clientLink && (
         <CalloutBlock tone="success">
           <p className="font-medium">Link approval klien aktif</p>
@@ -1310,6 +1421,14 @@ export default function Payroll() {
         emptyTitle="Belum ada payroll run."
         emptyDescription="Pilih periode & jenis di atas lalu tekan + Run Payroll."
       />
+      </div>
+
+      <div className={stepSectionClass("slip", step)}>
+      {!selectedRunId && (
+        <p className="card text-sm md:hidden" style={{ color: "var(--text-muted)" }}>
+          Belum ada run dipilih. Buka langkah Run lalu tekan &quot;Lihat Slip&quot; pada salah satu run.
+        </p>
+      )}
 
       {selectedRunId && (
         <section className="space-y-2" aria-labelledby="slips-title">
@@ -1399,6 +1518,9 @@ export default function Payroll() {
         )}
         <SaltabTable runId={selectedRunId} />
       </div>
+      </div>
+
+      <div className={stepSectionClass("laporan", step)}>
 
       <section className="space-y-2" aria-labelledby="bpjs-recap-title">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1480,6 +1602,9 @@ export default function Payroll() {
           </p>
         </div>
       </div>
+      </div>
+
+      <PayrollStepFooter step={step} onChange={setStep} />
     </div>
   );
 }

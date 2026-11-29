@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.core.money import round_rupiah, to_decimal
+from app.core.money import ZERO, round_rupiah, to_decimal, to_money
 from app.core.tenancy import get_request_meta, get_requester_user, get_tenant
 from app.modules.billing.models import (
     AUTO_RELOAD_AMOUNT_IDR,
@@ -241,7 +241,7 @@ def list_plans() -> list[dict]:
 # Saldo
 # ---------------------------------------------------------------------------
 
-_WARNING_THRESHOLD_RATIO = 0.20
+_WARNING_THRESHOLD_RATIO = Decimal("0.20")
 
 
 def get_balance_summary(db: Session, tenant_id: UUID) -> dict:
@@ -254,9 +254,10 @@ def get_balance_summary(db: Session, tenant_id: UUID) -> dict:
     cycle = _get_open_cycle(db, tenant_id)
     account = _get_or_create_credit_account(db, tenant_id)
 
-    cycle_included = float(cycle.included_budget) if cycle else 0.0
-    cycle_remaining = cycle.remaining if cycle else 0.0
-    credit_balance = float(account.balance)
+    # Hitung dalam Decimal; float hanya di batas keluar (JSON).
+    cycle_included = to_money(cycle.included_budget) if cycle else ZERO
+    cycle_remaining = cycle.remaining if cycle else ZERO
+    credit_balance = to_money(account.balance)
     total_remaining = cycle_remaining + credit_balance
 
     if total_remaining <= 0:
@@ -267,9 +268,9 @@ def get_balance_summary(db: Session, tenant_id: UUID) -> dict:
         state = "normal"
 
     return {
-        "cycle_remaining": cycle_remaining,
-        "cycle_included": cycle_included,
-        "credit_balance": credit_balance,
+        "cycle_remaining": float(cycle_remaining),
+        "cycle_included": float(cycle_included),
+        "credit_balance": float(credit_balance),
         "state": state,
     }
 
@@ -301,16 +302,16 @@ def _get_or_create_credit_account(
         stmt = stmt.with_for_update().execution_options(populate_existing=True)
     account = db.execute(stmt).scalar_one_or_none()
     if account is None:
-        account = TenantCreditAccount(tenant_id=tenant_id, balance=0)
+        account = TenantCreditAccount(tenant_id=tenant_id, balance=ZERO)
         db.add(account)
         db.flush()
     return account
 
 
-def total_remaining(db: Session, tenant_id: UUID) -> float:
+def total_remaining(db: Session, tenant_id: UUID) -> Decimal:
     cycle = _get_open_cycle(db, tenant_id)
     account = _get_or_create_credit_account(db, tenant_id)
-    return (cycle.remaining if cycle else 0.0) + float(account.balance)
+    return (cycle.remaining if cycle else ZERO) + to_money(account.balance)
 
 
 def default_payment_method(db: Session, account: TenantCreditAccount) -> TenantPaymentMethod | None:
@@ -385,8 +386,8 @@ def update_auto_reload_settings(
         else None,
     }
     account.auto_reload_enabled = enabled
-    account.auto_reload_threshold = threshold
-    account.auto_reload_amount = float(AUTO_RELOAD_AMOUNT_IDR)
+    account.auto_reload_threshold = to_money(threshold) if threshold is not None else None
+    account.auto_reload_amount = to_money(AUTO_RELOAD_AMOUNT_IDR)
     if enabled:
         account.auto_reload_failure_count = 0
         account.auto_reload_next_attempt_at = None
@@ -410,7 +411,7 @@ def update_auto_reload_settings(
 def record_credit_transaction(
     db: Session,
     *,
-    amount: float,
+    amount: float | Decimal,
     ref_event: str,
     ref_entity_type: str | None = None,
     ref_entity_id: str | None = None,
@@ -468,9 +469,14 @@ def record_credit_transaction(
     cycle = _get_open_cycle(db, tenant_id, for_update=True)
     account = _get_or_create_credit_account(db, tenant_id, for_update=True)
     rows: list[CreditTransaction] = []
+    # Audit 2026-11-11 C10 (bagian Decimal): dulu `float(account.balance) +
+    # amount` -- penjumlahan biner berulang (mis. debit AI Rp0,1 x 3) bisa
+    # menyimpang dari nilai sen yang tersimpan. Kini semua dalam Decimal 2
+    # desimal, sama dengan presisi kolom.
+    amount = to_money(amount)
 
-    def _write(t: CreditTransactionType, tx_amount: float, rid: UUID | None = None) -> None:
-        balance_after = float(account.balance) + (cycle.remaining if cycle else 0.0)
+    def _write(t: CreditTransactionType, tx_amount: Decimal, rid: UUID | None = None) -> None:
+        balance_after = to_money(account.balance) + (cycle.remaining if cycle else ZERO)
         tx = CreditTransaction(
             tenant_id=tenant_id,
             type=t,
@@ -485,7 +491,7 @@ def record_credit_transaction(
         rows.append(tx)
 
     if amount >= 0:
-        account.balance = float(account.balance) + amount
+        account.balance = to_money(account.balance) + amount
         _write(tx_type or CreditTransactionType.topup_manual, amount, receipt_id)
         if account.metered_blocked_at is not None:
             audit_add(
@@ -500,18 +506,18 @@ def record_credit_transaction(
             account.metered_block_reason = None
     else:
         debit = -amount
-        from_cycle = 0.0
+        from_cycle = ZERO
         if cycle is not None and cycle.remaining > 0:
             from_cycle = min(debit, cycle.remaining)
-            cycle.consumed = float(cycle.consumed) + from_cycle
+            cycle.consumed = to_money(cycle.consumed) + from_cycle
             _write(CreditTransactionType.debit_cycle, -from_cycle)
         from_credit = debit - from_cycle
         if from_credit > 0:
-            if not allow_negative and float(account.balance) - from_credit < 0:
+            if not allow_negative and to_money(account.balance) - from_credit < 0:
                 raise InsufficientCreditError(
                     f"Saldo tidak cukup untuk {ref_event} (butuh Rp{from_credit:,.0f})"
                 )
-            account.balance = float(account.balance) - from_credit
+            account.balance = to_money(account.balance) - from_credit
             _write(CreditTransactionType.debit_credit, -from_credit)
 
     db.flush()
@@ -525,7 +531,7 @@ def record_credit_transaction(
 def charge_metered_event(
     db: Session,
     *,
-    amount: float,
+    amount: float | Decimal,
     ref_event: str,
     ref_entity_type: str | None = None,
     ref_entity_id: str | None = None,
@@ -542,7 +548,7 @@ def charge_metered_event(
     try:
         return record_credit_transaction(
             db,
-            amount=-abs(amount),
+            amount=-abs(to_money(amount)),
             ref_event=ref_event,
             ref_entity_type=ref_entity_type,
             ref_entity_id=ref_entity_id,
@@ -565,7 +571,9 @@ def _metered_blocked_error(reason: str | None) -> HTTPException:
     )
 
 
-def assert_metered_allowed(db: Session, amount: float = 0, *, reactive: bool = True) -> None:
+def assert_metered_allowed(
+    db: Session, amount: float | Decimal = 0, *, reactive: bool = True
+) -> None:
     """Gerbang fitur metered (aturan gagal bayar (e)): 402 bila sisa saldo
     (jatah siklus + top-up) tidak menutup `amount` (atau <= 0 bila amount 0).
 
@@ -584,9 +592,11 @@ def assert_metered_allowed(db: Session, amount: float = 0, *, reactive: bool = T
     if _is_billing_bypass(db, tenant_id):
         return
 
+    needed = to_money(amount)
+
     def _enough() -> bool:
         remaining = total_remaining(db, tenant_id)
-        return remaining >= amount if amount > 0 else remaining > 0
+        return remaining >= needed if needed > 0 else remaining > 0
 
     if _enough():
         return
@@ -674,7 +684,7 @@ def get_billing_status(db: Session, tenant_id: UUID) -> dict:
         else None,
         "access": access,
         "block_reason": block_reason,
-        "total_remaining": remaining,
+        "total_remaining": float(remaining),
         "auto_reload": {
             "enabled": account.auto_reload_enabled,
             "failure_count": account.auto_reload_failure_count,

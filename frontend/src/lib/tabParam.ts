@@ -23,24 +23,27 @@ export function parseTab<T extends string>(
 export function nextTabParams<T extends string>(
   current: URLSearchParams,
   tab: T,
-  fallback: T
+  fallback: T,
+  param: string = TAB_PARAM
 ): URLSearchParams {
   const next = new URLSearchParams(current);
-  if (tab === fallback) next.delete(TAB_PARAM);
-  else next.set(TAB_PARAM, tab);
+  if (tab === fallback) next.delete(param);
+  else next.set(param, tab);
   return next;
 }
 
+/** `param`: nama query string lain bila halaman sudah memakai `?tab=` (mis. `?langkah=` Payroll). */
 export function useTabParam<T extends string>(
   allowed: readonly T[],
-  fallback: T
+  fallback: T,
+  param: string = TAB_PARAM
 ): [T, (tab: T) => void] {
   const [searchParams, setSearchParams] = useSearchParams();
-  const tab = parseTab(searchParams.get(TAB_PARAM), allowed, fallback);
+  const tab = parseTab(searchParams.get(param), allowed, fallback);
   const setTab = useCallback(
     (value: T) =>
-      setSearchParams((prev) => nextTabParams(prev, value, fallback), { replace: true }),
-    [setSearchParams, fallback]
+      setSearchParams((prev) => nextTabParams(prev, value, fallback, param), { replace: true }),
+    [setSearchParams, fallback, param]
   );
   return [tab, setTab];
 }

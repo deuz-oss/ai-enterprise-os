@@ -991,6 +991,7 @@ export default function EmployeeDetail() {
                   }
                 >
                   <SalaryEditForm
+                    employeeId={id}
                     current={employee.base_salary}
                     pending={updateEmployee.isPending}
                     onUnchanged={() => setEditingField(null)}
