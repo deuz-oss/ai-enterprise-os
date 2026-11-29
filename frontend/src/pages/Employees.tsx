@@ -17,7 +17,10 @@ import {
   PillTabs,
   PreflightAlert,
   StatusPill,
+  confirmDialog,
 } from "../components/ui";
+import { toast } from "sonner";
+import { runBulk } from "../lib/selection";
 
 export interface EmployeeRow {
   id: string;
@@ -374,6 +377,61 @@ export default function Employees() {
       </span>
     );
   }
+  /**
+   * Aksi massal antrean: hanya "Setujui" -- penolakan butuh alasan per
+   * pengajuan, jadi tetap satu per satu. Tiap pengajuan tetap lewat endpoint
+   * keputusan yang sama (aturan backend per baris berlaku), berurutan.
+   */
+  function bulkApprove<R extends { id: string; status: string; employee_id: string }>(
+    decide: { mutateAsync: (v: { id: string; approved: boolean }) => Promise<unknown>; isPending: boolean },
+    noun: string
+  ) {
+    return function BulkApprove(selected: R[], clear: () => void) {
+      const pending = selected.filter((r) => r.status === "menunggu");
+      if (pending.length === 0) {
+        return (
+          <span className="text-xs" style={{ color: "var(--text-muted)" }}>
+            Tidak ada {noun} menunggu di pilihan ini
+          </span>
+        );
+      }
+      return (
+        <button
+          type="button"
+          className="btn-primary text-xs"
+          disabled={decide.isPending}
+          onClick={() =>
+            confirmDialog({
+              title: `Setujui ${pending.length} ${noun}?`,
+              message:
+                `${pending.length} ${noun} berstatus menunggu akan disetujui: ` +
+                pending
+                  .slice(0, 5)
+                  .map((r) => employeeName(r.employee_id))
+                  .join(", ") +
+                (pending.length > 5 ? `, dan ${pending.length - 5} lainnya.` : ".") +
+                (selected.length > pending.length
+                  ? ` ${selected.length - pending.length} yang sudah diputus dilewati.`
+                  : ""),
+              confirmLabel: `Setujui ${pending.length}`,
+              tone: "primary",
+              onConfirm: async () => {
+                const res = await runBulk(pending, (r) => decide.mutateAsync({ id: r.id, approved: true }));
+                clear();
+                if (res.failed.length === 0) toast.success(`${res.ok.length} ${noun} disetujui`);
+                else
+                  toast.error(
+                    `${res.ok.length} disetujui, ${res.failed.length} gagal: ${res.failed[0].error}`
+                  );
+              },
+            })
+          }
+        >
+          Setujui {pending.length} {noun}
+        </button>
+      );
+    };
+  }
   const statusBadge = (status: string) => <span className={`badge ${LEAVE_STATUS_BADGES[status] ?? ""}`}>{status}</span>;
 
   const correctionColumns: Column<AttendanceCorrectionRow>[] = [
@@ -671,6 +729,7 @@ export default function Employees() {
             <DataTable
               plain
               label="Koreksi absensi dari portal"
+              bulkActions={bulkApprove(decideCorrection, "koreksi")}
               rows={attendanceCorrections}
               columns={correctionColumns}
               rowKey={(r) => r.id}
@@ -690,6 +749,7 @@ export default function Employees() {
             <DataTable
               plain
               label="Pengajuan lembur"
+              bulkActions={bulkApprove(decideOvertime, "lembur")}
               rows={overtimeRequests}
               columns={overtimeColumns}
               rowKey={(r) => r.id}
@@ -730,6 +790,7 @@ export default function Employees() {
             <DataTable
               plain
               label="Pengajuan cuti dan izin"
+              bulkActions={bulkApprove(decideLeave, "cuti/izin")}
               rows={leaveRequests}
               columns={leaveColumns}
               rowKey={(r) => r.id}

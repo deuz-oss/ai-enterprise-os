@@ -21,6 +21,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, downloadFile, formatDate, formatRupiah } from "../api/client";
 import { useClientOptions } from "../api/lookups";
 import { searchParam, useDebounced } from "../lib/useDebounced";
+import { runBulk } from "../lib/selection";
 
 interface InvoiceRow {
   id: string;
@@ -208,6 +209,58 @@ export default function Finance() {
           }
         ),
     });
+  }
+
+  // Aksi massal: tandai lunas beberapa invoice sekaligus (mis. setelah satu
+  // transfer gabungan). Tetap PATCH per invoice, jadi jurnal pelunasan dan
+  // aturan "lunas final" berlaku sama seperti satu per satu.
+  function bulkMarkPaid(selected: InvoiceRow[], clear: () => void) {
+    const payable = selected.filter((i) => i.status === "terkirim" || i.status === "draft");
+    if (payable.length === 0) {
+      return (
+        <span className="text-xs" style={{ color: "var(--text-muted)" }}>
+          Pilihan ini tidak berisi invoice yang bisa ditandai lunas
+        </span>
+      );
+    }
+    const total = payable.reduce((sum, i) => sum + Number(i.total_due), 0);
+    const drafts = payable.filter((i) => i.status === "draft").length;
+    return (
+      <button
+        type="button"
+        className="btn-primary text-xs"
+        disabled={updateStatus.isPending}
+        onClick={() =>
+          confirmDialog({
+            title: `Tandai ${payable.length} invoice lunas?`,
+            message:
+              `Total ${formatRupiah(total)} dicatat sudah dibayar dan jurnal pelunasan diposting untuk tiap invoice. Status lunas tidak bisa diubah kembali.` +
+              (drafts > 0 ? ` ${drafts} di antaranya masih draft (belum tercatat terkirim).` : "") +
+              (selected.length > payable.length
+                ? ` ${selected.length - payable.length} invoice lain (sudah lunas/batal) dilewati.`
+                : ""),
+            confirmLabel: `Tandai ${payable.length} Lunas`,
+            requireText: payable.length > 1 ? String(payable.length) : undefined,
+            tone: "primary",
+            onConfirm: async () => {
+              const res = await runBulk(payable, (i) =>
+                updateStatus.mutateAsync({ id: i.id, status: "dibayar" })
+              );
+              clear();
+              if (res.failed.length === 0) toast.success(`${res.ok.length} invoice ditandai lunas`);
+              else
+                toast.error(
+                  `${res.ok.length} lunas, ${res.failed.length} gagal (${res.failed
+                    .map((f) => f.row.invoice_no)
+                    .join(", ")}): ${res.failed[0].error}`
+                );
+            },
+          })
+        }
+      >
+        Tandai {payable.length} lunas
+      </button>
+    );
   }
 
   function renderFakturCell(i: InvoiceRow) {
@@ -726,6 +779,7 @@ export default function Finance() {
       <DataTable
         label="Daftar invoice"
         exportName="invoice"
+        bulkActions={bulkMarkPaid}
         rows={filteredInvoices}
         columns={invoiceColumns}
         rowKey={(i) => i.id}

@@ -1,7 +1,8 @@
-import { Fragment, useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { ArrowDown, ArrowUp, ChevronsUpDown, Download } from "lucide-react";
 import { Pagination } from "../Pagination";
 import { downloadCsv, type CsvValue } from "../../lib/csv";
+import { pruneSelection, selectAllState, toggleAll, toggleOne } from "../../lib/selection";
 import { EmptyState, QueryState, TableStateRow, type QueryLike } from "./states";
 
 /**
@@ -23,6 +24,11 @@ import { EmptyState, QueryState, TableStateRow, type QueryLike } from "./states"
  *   `sortValue`; kolom tanpa keduanya (tombol aksi) tidak ikut.
  * - `truncate` per kolom: teks panjang dipotong satu baris dengan tooltip --
  *   nama klien 400 karakter dulu mendorong kolom lain keluar kartu.
+ * - `bulkActions`: kolom kotak centang + bilah aksi massal. "Pilih semua"
+ *   memilih SEMUA baris yang lolos filter (bukan hanya halaman ini). Bila ada
+ *   `exportName`, bilah juga punya "Unduh CSV terpilih". Pilihan dibuang
+ *   otomatis untuk baris yang hilang (filter/refetch). Beda dengan
+ *   `isRowSelected` (baris aktif/terbuka, `aria-current`).
  */
 
 export interface Column<T> {
@@ -86,6 +92,7 @@ export function DataTable<T>({
   mobileCards = true,
   plain = false,
   exportName,
+  bulkActions,
 }: {
   rows: T[] | undefined;
   columns: Column<T>[];
@@ -110,6 +117,8 @@ export function DataTable<T>({
   plain?: boolean;
   /** Nama file CSV (tanpa .csv); diisi = tombol "Unduh CSV" tampil. */
   exportName?: string;
+  /** Tombol aksi massal untuk baris terpilih; `clear` mengosongkan pilihan. */
+  bulkActions?: (selected: T[], clear: () => void) => ReactNode;
 }) {
   const [sort, setSort] = useState<SortState>(defaultSort);
   const [offset, setOffset] = useState(0);
@@ -131,13 +140,53 @@ export function DataTable<T>({
   const hasFooter = columns.some((c) => c.footer !== undefined);
 
   const csvColumns = columns.filter((c) => c.csvValue ?? c.sortValue);
-  function exportCsv() {
+  function exportCsv(list: T[] = sorted, suffix = "") {
     downloadCsv(
-      exportName ?? label,
+      `${exportName ?? label}${suffix}`,
       csvColumns.map((c) => c.csvHeader ?? (typeof c.header === "string" ? c.header : c.key)),
-      sorted.map((row) => csvColumns.map((c) => (c.csvValue ?? c.sortValue)?.(row)))
+      list.map((row) => csvColumns.map((c) => (c.csvValue ?? c.sortValue)?.(row)))
     );
   }
+
+  // ---------- Pilihan baris (aksi massal) ----------
+  const selectable = !!bulkActions;
+  const [picked, setPicked] = useState<Set<string>>(() => new Set());
+  const allKeys = useMemo(() => (selectable ? sorted.map(rowKey) : []), [selectable, sorted, rowKey]);
+  useEffect(() => {
+    setPicked((prev) => {
+      if (prev.size === 0) return prev;
+      const next = pruneSelection(prev, allKeys);
+      return next.size === prev.size ? prev : next;
+    });
+  }, [allKeys]);
+  const selectedRows = useMemo(
+    () => (picked.size ? sorted.filter((r) => picked.has(rowKey(r))) : []),
+    [picked, sorted, rowKey]
+  );
+  const allState = selectAllState(picked, allKeys);
+  const selectAllRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (selectAllRef.current) selectAllRef.current.indeterminate = allState === "some";
+  }, [allState]);
+  const clearPicked = () => setPicked(new Set());
+  const selectAllLabel = `Pilih semua ${total.toLocaleString("id-ID")} baris`;
+
+  function rowCheckbox(row: T) {
+    const key = rowKey(row);
+    const first = columns[0];
+    const name = (first?.csvValue ?? first?.sortValue)?.(row);
+    return (
+      <input
+        type="checkbox"
+        className="h-4 w-4 cursor-pointer align-middle"
+        checked={picked.has(key)}
+        onChange={() => setPicked((prev) => toggleOne(prev, key))}
+        onClick={(e) => e.stopPropagation()}
+        aria-label={`Pilih ${name == null || name === "" ? "baris" : String(name)}`}
+      />
+    );
+  }
+  const colSpan = columns.length + (selectable ? 1 : 0);
 
   function renderCell(c: Column<T>, row: T): ReactNode {
     if (!c.truncate) return c.cell(row);
@@ -169,7 +218,7 @@ export function DataTable<T>({
   const emptyState = query ? (
     <TableStateRow
       query={query}
-      colSpan={columns.length}
+      colSpan={colSpan}
       isEmpty={total === 0}
       emptyTitle={emptyTitle}
       emptyDescription={emptyDescription}
@@ -178,7 +227,7 @@ export function DataTable<T>({
   ) : (
     total === 0 && (
       <tr>
-        <td colSpan={columns.length} className="td py-8 text-center" style={{ color: "var(--th-color)" }}>
+        <td colSpan={colSpan} className="td py-8 text-center" style={{ color: "var(--th-color)" }}>
           {emptyTitle}
         </td>
       </tr>
@@ -231,8 +280,12 @@ export function DataTable<T>({
                 aria-current={selected ? "true" : undefined}
                 className={onRowClick ? "cursor-pointer" : undefined}
               >
-                <div className={`text-sm font-medium ${first.className ?? ""}`} style={{ color: "var(--text)" }}>
-                  {first.cell(row)}
+                <div
+                  className={`flex items-start gap-2 text-sm font-medium ${first.className ?? ""}`}
+                  style={{ color: "var(--text)" }}
+                >
+                  {selectable && <span className="pt-0.5">{rowCheckbox(row)}</span>}
+                  <div className="min-w-0 flex-1">{first.cell(row)}</div>
                 </div>
                 <dl className="mt-1.5 grid grid-cols-[auto,1fr] gap-x-3 gap-y-1 text-sm">
                   {rest.map((c) => (
@@ -272,18 +325,68 @@ export function DataTable<T>({
     </div>
   );
 
-  const exportBar = exportName && ready && total > 0 && csvColumns.length > 0 && (
-    <div className="flex justify-end">
-      <button type="button" className="btn-secondary flex items-center gap-1.5 text-xs" onClick={exportCsv}>
-        <Download className="h-3.5 w-3.5" aria-hidden="true" />
-        Unduh CSV ({total.toLocaleString("id-ID")} baris)
-      </button>
+  const canExport = !!exportName && csvColumns.length > 0;
+  const showExport = canExport && ready && total > 0;
+  const showSelectAll = selectable && ready && total > 0;
+  const exportBar = (showExport || showSelectAll) && (
+    <div className="flex flex-wrap items-center justify-end gap-2">
+      {showSelectAll && (
+        // Di kartu mobile tidak ada header tabel, jadi "pilih semua" di sini.
+        <label className="mr-auto flex min-h-[24px] cursor-pointer items-center gap-2 text-xs sm:hidden">
+          <input
+            type="checkbox"
+            className="h-4 w-4"
+            checked={allState === "all"}
+            onChange={() => setPicked((prev) => toggleAll(prev, allKeys))}
+          />
+          {selectAllLabel}
+        </label>
+      )}
+      {showExport && (
+        <button type="button" className="btn-secondary flex items-center gap-1.5 text-xs" onClick={() => exportCsv()}>
+          <Download className="h-3.5 w-3.5" aria-hidden="true" />
+          Unduh CSV ({total.toLocaleString("id-ID")} baris)
+        </button>
+      )}
+    </div>
+  );
+  const bulkBar = selectable && (
+    <div
+      role="status"
+      aria-live="polite"
+      className={selectedRows.length ? "card flex flex-wrap items-center gap-2 py-2 text-sm" : "sr-only"}
+      style={selectedRows.length ? { backgroundColor: "var(--accent-tint)" } : undefined}
+    >
+      {selectedRows.length > 0 && (
+        <>
+          <span className="font-medium" style={{ color: "var(--text)" }}>
+            {selectedRows.length.toLocaleString("id-ID")} dipilih
+          </span>
+          <button type="button" className="text-xs underline" onClick={clearPicked}>
+            Batal pilih
+          </button>
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            {canExport && (
+              <button
+                type="button"
+                className="btn-secondary flex items-center gap-1.5 text-xs"
+                onClick={() => exportCsv(selectedRows, "-terpilih")}
+              >
+                <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                Unduh CSV terpilih
+              </button>
+            )}
+            {bulkActions?.(selectedRows, clearPicked)}
+          </div>
+        </>
+      )}
     </div>
   );
 
   return (
     <>
       {exportBar}
+      {bulkBar}
       {cards}
       <div
         className={`${plain ? "" : "card p-0"} overflow-auto ${mobileCards ? "hidden sm:block" : ""}`}
@@ -302,6 +405,19 @@ export function DataTable<T>({
               dasar akan tembus memperlihatkan baris yang lewat di bawahnya. */}
           <thead className="sticky top-0 z-[1]" style={{ backgroundColor: "var(--bg-elevated)" }}>
             <tr style={{ boxShadow: "inset 0 -1px 0 var(--border)" }}>
+              {selectable && (
+                <th scope="col" className="th w-8">
+                  <input
+                    ref={selectAllRef}
+                    type="checkbox"
+                    className="h-4 w-4 cursor-pointer align-middle"
+                    checked={allState === "all"}
+                    disabled={!ready || total === 0}
+                    onChange={() => setPicked((prev) => toggleAll(prev, allKeys))}
+                    aria-label={selectAllLabel}
+                  />
+                </th>
+              )}
               {columns.map((c) => {
                 const active = sort?.key === c.key ? sort.dir : null;
                 return (
@@ -350,6 +466,7 @@ export function DataTable<T>({
                       className={onRowClick ? "cursor-pointer transition-colors hover:bg-[var(--hover)]" : undefined}
                       style={selected ? { backgroundColor: "var(--accent-tint)" } : undefined}
                     >
+                      {selectable && <td className="td w-8">{rowCheckbox(row)}</td>}
                       {columns.map((c) => (
                         <td key={c.key} className={`td ${c.numeric ? "num" : ""} ${c.className ?? ""}`}>
                           {renderCell(c, row)}
@@ -358,7 +475,7 @@ export function DataTable<T>({
                     </tr>
                     {expanded && (
                       <tr>
-                        <td colSpan={columns.length} className="td" style={{ backgroundColor: "var(--hover)" }}>
+                        <td colSpan={colSpan} className="td" style={{ backgroundColor: "var(--hover)" }}>
                           {/* Sticky selebar area yang terlihat: saat tabel lebar digulir ke
                               kanan, form/panel ekspansi tidak ikut terpotong di kiri. */}
                           <div className="sticky left-4" style={{ width: "calc(100cqw - 2rem)" }}>
@@ -375,6 +492,7 @@ export function DataTable<T>({
           {hasFooter && total > 0 && (
             <tfoot className="sticky bottom-0" style={{ backgroundColor: "var(--bg-elevated)" }}>
               <tr style={{ boxShadow: "inset 0 1px 0 var(--border)" }}>
+                {selectable && <td className="td" />}
                 {columns.map((c) => (
                   <td key={c.key} className={`td font-semibold ${c.numeric ? "num" : ""} ${c.className ?? ""}`}>
                     {c.footer}
