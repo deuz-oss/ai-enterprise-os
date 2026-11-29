@@ -1,6 +1,8 @@
 import { StatementSuggestions } from "../components/StatementSuggestions";
 import { confirmDialog, DataTable, type Column } from "../components/ui";
 import { useRef, useState } from "react";
+import { Link } from "react-router-dom";
+import { closeSteps, type ChecklistFinding } from "../lib/closeChecklist";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, downloadFile, formatDate, formatRupiah } from "../api/client";
 
@@ -418,13 +420,6 @@ function PrediksiKlienCard() {
   );
 }
 
-interface ChecklistFinding {
-  code: string;
-  severity: string;
-  detail: string;
-  items: string[];
-}
-
 function CloseChecklistCard() {
   const now = new Date();
   const [year, setYear] = useState(now.getFullYear());
@@ -472,16 +467,54 @@ function CloseChecklistCard() {
           >
             {checklist.data.ready_to_close ? "Siap ditutup" : `${checklist.data.errors} error, ${checklist.data.warnings} warning`}
           </span>
-          <ul className="space-y-1.5 text-xs">
-            {checklist.data.findings.map((f, i) => (
-              <li key={i} className={f.severity === "error" ? "text-red-600 dark:text-red-400" : "text-amber-700 dark:text-amber-400"}>
-                <span className="font-medium">[{f.severity}]</span> {f.detail}
+          {/* Audit 2026-11-11 §15 #1: langkah berurutan dengan tujuan satu
+              klik, bukan daftar temuan. */}
+          <ol className="space-y-2 text-sm">
+            {closeSteps(checklist.data.findings).map((step, i) => (
+              <li key={step.code} className="flex gap-2.5">
+                <span
+                  className="num flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold"
+                  style={{
+                    backgroundColor: step.severity === "error" ? "var(--danger-tint)" : "var(--hover)",
+                    color: step.severity === "error" ? "var(--danger)" : "var(--text)",
+                  }}
+                  aria-hidden="true"
+                >
+                  {i + 1}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="font-medium">
+                    {step.detail}
+                    <span className="sr-only">{step.severity === "error" ? " (wajib)" : " (pengingat)"}</span>
+                    {step.severity === "error" && (
+                      <span className="pill p-red ml-2 text-[10px]" aria-hidden="true">
+                        wajib
+                      </span>
+                    )}
+                  </p>
+                  <p className="text-xs" style={{ color: "var(--text-muted)" }}>
+                    {step.action}
+                    {step.items.length > 0 && step.code !== "memorial_unposted" && step.code !== "bank_lines_unreconciled" && (
+                      <> ({step.items.slice(0, 5).join(", ")}{step.items.length > 5 ? `, +${step.items.length - 5}` : ""})</>
+                    )}
+                  </p>
+                  {step.to && (
+                    <Link to={step.to} className="text-xs font-medium hover:underline" style={{ color: "var(--accent)" }}>
+                      {step.linkLabel} →
+                    </Link>
+                  )}
+                </div>
               </li>
             ))}
             {checklist.data.findings.length === 0 && (
-              <li style={{ color: "var(--text-muted)" }}>Tidak ada temuan.</li>
+              <li style={{ color: "var(--text-muted)" }}>Tidak ada temuan. Periode siap ditutup.</li>
             )}
-          </ul>
+            {checklist.data.ready_to_close && checklist.data.findings.length > 0 && (
+              <li className="text-xs" style={{ color: "var(--text-muted)" }}>
+                Tidak ada yang wajib; pengingat di atas boleh diselesaikan sebelum atau sesudah tutup buku.
+              </li>
+            )}
+          </ol>
         </>
       )}
     </div>

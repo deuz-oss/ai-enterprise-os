@@ -186,3 +186,37 @@ def test_executive_summary_structure(client):
     assert "metrics" in result
     assert "narrative" in result
     assert result["metrics"]["net_income"] != 0 or result["metrics"]["total_revenue"] != 0
+
+
+def test_close_checklist_mengingatkan_rekening_koran_belum_cocok(client):
+    """Audit 2026-11-11 §15 #1: baris rekening koran periode ini yang belum
+    dicocokkan muncul sebagai pengingat (warning, tidak memblokir)."""
+    admin = _auth_header(client)
+    csv_body = (
+        "tanggal;keterangan;mutasi_masuk;mutasi_keluar\n"
+        "2026-09-05;TRANSFER MASUK PT UJI;1500000;0\n"
+        "2026-10-02;BULAN LAIN;0;10000\n"
+    )
+    imported = client.post(
+        "/api/v1/accounting/cashbank/statement/import",
+        headers=admin,
+        files={"file": ("koran.csv", csv_body.encode(), "text/csv")},
+    )
+    assert imported.status_code == 200, imported.text
+
+    def _check():
+        return client.get(
+            "/api/v1/accounting/ai/close-checklist",
+            headers=admin,
+            params={"year": 2026, "month": 9},
+        ).json()
+
+    finding = next(f for f in _check()["findings"] if f["code"] == "bank_lines_unreconciled")
+    assert finding["severity"] == "warning"
+    assert len(finding["items"]) == 1  # baris Oktober tidak ikut
+
+    resp = client.post(
+        f"/api/v1/accounting/cashbank/statement/{finding['items'][0]}/ignore", headers=admin
+    )
+    assert resp.status_code == 200, resp.text
+    assert all(f["code"] != "bank_lines_unreconciled" for f in _check()["findings"])

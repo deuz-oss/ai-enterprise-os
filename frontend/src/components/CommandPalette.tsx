@@ -3,6 +3,7 @@ import { Dialog } from "./ui/Dialog";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { api } from "../api/client";
+import { shortcutLabel } from "../lib/platform";
 
 /** Respons `POST /ai/nav-query` (backend ai/nav_query.py). */
 interface NavQueryResult {
@@ -250,7 +251,7 @@ export default function CommandPalette({
           }}
         >
           <span>↑↓ navigasi · Enter buka · Esc tutup</span>
-          <span>⌘K</span>
+          <span>{shortcutLabel("K")}</span>
         </div>
       </>
     </Dialog>

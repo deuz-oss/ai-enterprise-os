@@ -16,8 +16,10 @@ from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.core import errors
 from app.core.database import parse_uuid
 from app.core.money import ZERO, to_decimal
+from app.core.pagination import paginate
 from app.modules.accounting.coa_template import DEFAULT_COA
 from app.modules.accounting.models import (
     Account,
@@ -181,9 +183,10 @@ def assert_period_open(db: Session, entry_date: date) -> None:
         )
     ).scalar_one_or_none()
     if closed is not None:
-        raise HTTPException(
-            status_code=422,
-            detail=f"Periode {entry_date.month}/{entry_date.year} sudah ditutup buku",
+        raise errors.rejection(
+            422,
+            f"Periode {entry_date.month}/{entry_date.year} sudah ditutup buku",
+            errors.ACCOUNTING_PERIOD_CLOSED,
         )
 
 
@@ -327,18 +330,45 @@ def list_entries(
     status=None,
     event_code: str | None = None,
 ) -> list[JournalEntry]:
-    stmt = select(JournalEntry).order_by(JournalEntry.entry_date.desc())
+    stmt = _entries_stmt(year, month, status, event_code)
+    entries = list(db.execute(stmt).unique().scalars())
+    _attach_reversal_info(db, entries)
+    return entries
+
+
+def list_entries_page(
+    db: Session,
+    year: int | None = None,
+    month: int | None = None,
+    status=None,
+    event_code: str | None = None,
+    *,
+    limit: int,
+    offset: int = 0,
+) -> tuple[list[JournalEntry], int]:
+    entries, total = paginate(db, _entries_stmt(year, month, status, event_code), limit, offset)
+    _attach_reversal_info(db, entries)
+    return entries, total
+
+
+def _entries_stmt(year: int | None, month: int | None, status, event_code: str | None):
+    # Audit 2026-11-11 §13: filter tahun/bulan dulu `extract(...)` yang
+    # membuat index `entry_date` tak terpakai; kini rentang tanggal.
+    stmt = select(JournalEntry).order_by(JournalEntry.entry_date.desc(), JournalEntry.id)
     if year is not None:
-        stmt = stmt.where(func.extract("year", JournalEntry.entry_date) == year)
-    if month is not None:
+        if month is not None:
+            start = date(year, month, 1)
+            end = date(year + (month == 12), month % 12 + 1, 1)
+        else:
+            start, end = date(year, 1, 1), date(year + 1, 1, 1)
+        stmt = stmt.where(JournalEntry.entry_date >= start, JournalEntry.entry_date < end)
+    elif month is not None:
         stmt = stmt.where(func.extract("month", JournalEntry.entry_date) == month)
     if status is not None:
         stmt = stmt.where(JournalEntry.status == status)
     if event_code is not None:
         stmt = stmt.where(JournalEntry.event_code == event_code)
-    entries = list(db.execute(stmt).unique().scalars())
-    _attach_reversal_info(db, entries)
-    return entries
+    return stmt
 
 
 def _attach_reversal_info(db: Session, entries: list[JournalEntry]) -> None:

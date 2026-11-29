@@ -278,23 +278,28 @@ class InsufficientCreditError(Exception):
     """Sisa cycle + saldo top-up tenant tidak cukup menutup debit ini."""
 
 
-def _get_open_cycle(db: Session, tenant_id: UUID) -> TenantBudgetCycle | None:
-    return (
-        db.execute(
-            select(TenantBudgetCycle)
-            .where(TenantBudgetCycle.tenant_id == tenant_id)
-            .where(TenantBudgetCycle.closed_at.is_(None))
-            .order_by(TenantBudgetCycle.period_start.desc())
-        )
-        .scalars()
-        .first()
+def _get_open_cycle(
+    db: Session, tenant_id: UUID, *, for_update: bool = False
+) -> TenantBudgetCycle | None:
+    stmt = (
+        select(TenantBudgetCycle)
+        .where(TenantBudgetCycle.tenant_id == tenant_id)
+        .where(TenantBudgetCycle.closed_at.is_(None))
+        .order_by(TenantBudgetCycle.period_start.desc())
+        .limit(1)
     )
+    if for_update:
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
+    return db.execute(stmt).scalars().first()
 
 
-def _get_or_create_credit_account(db: Session, tenant_id: UUID) -> TenantCreditAccount:
-    account = db.execute(
-        select(TenantCreditAccount).where(TenantCreditAccount.tenant_id == tenant_id)
-    ).scalar_one_or_none()
+def _get_or_create_credit_account(
+    db: Session, tenant_id: UUID, *, for_update: bool = False
+) -> TenantCreditAccount:
+    stmt = select(TenantCreditAccount).where(TenantCreditAccount.tenant_id == tenant_id)
+    if for_update:
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
+    account = db.execute(stmt).scalar_one_or_none()
     if account is None:
         account = TenantCreditAccount(tenant_id=tenant_id, balance=0)
         db.add(account)
@@ -450,8 +455,18 @@ def record_credit_transaction(
     if _is_billing_bypass(db, tenant_id):
         return []
 
-    cycle = _get_open_cycle(db, tenant_id)
-    account = _get_or_create_credit_account(db, tenant_id)
+    # Audit 2026-11-11 C10: baca-ubah-tulis saldo dulu tanpa kunci -- dua
+    # event metered bersamaan bisa sama-sama lolos cek saldo atau saling
+    # menimpa debit. `FOR UPDATE` mengunci baris siklus & akun sampai commit
+    # (PostgreSQL; SQLite mengabaikannya, cukup karena penulis tunggal), dan
+    # `populate_existing` memastikan nilai yang dipakai adalah nilai SETELAH
+    # kunci didapat, bukan salinan lama di session. Urutan kunci selalu
+    # siklus lalu akun supaya tidak deadlock.
+    # Session memakai autoflush=False: flush dulu supaya perubahan yang
+    # belum ditulis tidak tertimpa oleh `populate_existing`.
+    db.flush()
+    cycle = _get_open_cycle(db, tenant_id, for_update=True)
+    account = _get_or_create_credit_account(db, tenant_id, for_update=True)
     rows: list[CreditTransaction] = []
 
     def _write(t: CreditTransactionType, tx_amount: float, rid: UUID | None = None) -> None:

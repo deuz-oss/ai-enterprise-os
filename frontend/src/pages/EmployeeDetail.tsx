@@ -288,11 +288,12 @@ function EditableRow({
           <button
             type="button"
             onClick={onEdit}
-            className="shrink-0 hover:opacity-70"
+            className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded hover:bg-[var(--hover)]"
             style={{ color: "var(--text-muted)" }}
             title={`Ubah ${label}`}
+            aria-label={`Ubah ${label}`}
           >
-            <Pencil className="h-3.5 w-3.5" />
+            <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
         </>
       )}
@@ -2134,11 +2135,12 @@ export default function EmployeeDetail() {
                             <button
                               type="button"
                               onClick={() => setEditingField(editKey)}
-                              className="hover:opacity-70"
+                              className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded hover:bg-[var(--hover)]"
                               style={{ color: "var(--text-muted)" }}
                               title={`Ubah ${b.label}`}
+                              aria-label={`Ubah ${b.label}`}
                             >
-                              <Pencil className="h-3.5 w-3.5" />
+                              <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                             </button>
                           )}
                         </div>
@@ -2361,11 +2363,12 @@ export default function EmployeeDetail() {
                     <button
                       type="button"
                       onClick={() => setEditingField("cuti_saldo")}
-                      className="hover:opacity-70"
+                      className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded hover:bg-[var(--hover)]"
                       style={{ color: "var(--text-muted)" }}
                       title="Ubah jatah cuti"
+                      aria-label="Ubah jatah cuti"
                     >
-                      <Pencil className="h-3.5 w-3.5" />
+                      <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                     </button>
                   )}
                 </div>

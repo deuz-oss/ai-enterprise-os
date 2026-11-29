@@ -1,7 +1,8 @@
-from fastapi import APIRouter, Depends, File, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, Query, Response, UploadFile, status
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
+from app.core.pagination import PageParams, set_total
 from app.core.permissions import ACCOUNTING_ROLES
 from app.core.security import get_current_user, require_roles
 from app.modules.accounting import service
@@ -80,15 +81,25 @@ def reopen_period(
 
 @router.get("/journal", response_model=list[JournalEntryOut])
 def list_entries(
-    year: int | None = Query(None),
-    month: int | None = Query(None),
+    response: Response,
+    year: int | None = Query(None, ge=1900, le=2100),
+    month: int | None = Query(None, ge=1, le=12),
     status_filter: JournalEntryStatus | None = Query(None, alias="status"),
     event_code: str | None = Query(None),
+    page: PageParams = Depends(),
     db: Session = Depends(get_db),
 ):
-    return service.list_entries(
-        db, year=year, month=month, status=status_filter, event_code=event_code
+    rows, total = service.list_entries_page(
+        db,
+        year=year,
+        month=month,
+        status=status_filter,
+        event_code=event_code,
+        limit=page.limit,
+        offset=page.offset,
     )
+    set_total(response, total)
+    return rows
 
 
 @router.post("/journal", response_model=JournalEntryOut, status_code=status.HTTP_201_CREATED)

@@ -1,5 +1,6 @@
 import { toast } from "sonner";
 import { ApiError } from "./client";
+import { nextStepFor, rejectionHelp } from "../lib/rejectionHelp";
 
 // Meta mutasi yang dikenali handler global di bawah.
 declare module "@tanstack/react-query" {
@@ -35,6 +36,16 @@ export function reportMutationError(
     if (error.status === 403 && !error.code) {
       toast.error("Role Anda tidak punya akses untuk aksi ini.");
       return;
+    }    const help = rejectionHelp(error.code);
+    if (help) {
+      // Pesan server + aturannya + langkah berikutnya (audit §15 #2).
+      const next = nextStepFor(help, window.location.pathname);
+      toast.error(error.message, {
+        description: help.why,
+        duration: 10_000,
+        action: next ? { label: next.label, onClick: () => navigateTo(next.to) } : undefined,
+      });
+      return;
     }
   }
   const message =
@@ -44,4 +55,11 @@ export function reportMutationError(
         ? error.message
         : "Terjadi kesalahan. Coba lagi.";
   toast.error(message);
+}
+
+/** Navigasi SPA dari luar komponen: react-router (BrowserRouter) mendengar
+ * `popstate`, jadi pushState + event cukup tanpa reload halaman. */
+function navigateTo(to: string) {
+  window.history.pushState({}, "", to);
+  window.dispatchEvent(new PopStateEvent("popstate"));
 }

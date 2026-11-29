@@ -2,10 +2,13 @@ from fastapi import APIRouter, Depends, Query, Response, UploadFile
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
+from app.core.pagination import set_total
 from app.core.permissions import ATTENDANCE_ROLES, ATTENDANCE_SELFIE_ROLES
 from app.core.security import get_current_user, require_roles
 from app.modules.attendance import service
 from app.modules.attendance.schemas import AttendanceRecordIn, AttendanceRecordOut
+
+ATTENDANCE_MONTH_LIMIT = 20_000
 
 router = APIRouter(
     prefix="/attendance",
@@ -25,14 +28,29 @@ def download_template():
 
 @router.get("/records", response_model=list[AttendanceRecordOut])
 def list_records(
+    response: Response,
     year: int = Query(...),
     month: int = Query(..., ge=1, le=12),
     employee_id: str | None = Query(None),
+    # Kalender absensi butuh SEMUA record sebulan dalam satu respons, jadi
+    # batasnya jauh di atas list lain (±650 karyawan x 31 hari). Di atas itu
+    # frontend memberi peringatan "terpotong" dari X-Total-Count.
+    limit: int = Query(ATTENDANCE_MONTH_LIMIT, ge=1, le=ATTENDANCE_MONTH_LIMIT),
+    offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
     _user=Depends(get_current_user),
     _role=Depends(require_roles(*ATTENDANCE_ROLES)),
 ):
-    return service.list_records(db, year=year, month=month, employee_id=employee_id)
+    rows, total = service.list_records_page(
+        db,
+        year=year,
+        month=month,
+        employee_id=employee_id,
+        limit=limit,
+        offset=offset,
+    )
+    set_total(response, total)
+    return rows
 
 
 @router.post("/records", response_model=AttendanceRecordOut, status_code=201)

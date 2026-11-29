@@ -1,7 +1,7 @@
 import { FormEvent, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { EMPLOYEE_LOOKUP_LIMIT, useEmployeeLookup } from "../api/employees";
-import { type Column, DataTable, PeriodPicker, PreflightAlert } from "../components/ui";
+import { type Column, DataTable, PeriodPicker, PreflightAlert, TruncatedNotice } from "../components/ui";
 import { api, downloadFile, formatDate, formatTime } from "../api/client";
 import { Calendar, CheckCircle2, XCircle } from "lucide-react";
 import { CalloutBlock, PageHeader, PropertiesPanel, PropertyRow } from "../components/workspace";
@@ -101,9 +101,10 @@ export default function Attendance() {
   const recordsQuery = useQuery({
     queryKey: ["attendance-records", period],
     queryFn: () =>
-      api.get<DailyRecord[]>(`/attendance/records?year=${period.year}&month=${period.month}`),
+      api.getPaged<DailyRecord>(`/attendance/records?year=${period.year}&month=${period.month}`),
   });
-  const records = recordsQuery.data;
+  const records = recordsQuery.data?.data;
+  const recordsTotal = recordsQuery.data?.total;
 
   async function openSelfie(recordId: string, which: "in" | "out") {
     const { url } = await api.get<{ url: string }>(
@@ -518,6 +519,12 @@ export default function Attendance() {
         )}
       </div>
 
+      <TruncatedNotice
+        shown={records?.length}
+        total={recordsTotal}
+        noun="catatan absensi bulan ini"
+        hint="Kalender dan tabel belum mencakup sisanya."
+      />
       {view === "tabel" && (
       <DataTable
         label={`Record absensi harian ${period.month}/${period.year}`}

@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
-import { ArrowDown, ArrowUp, ChevronsUpDown } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronsUpDown, Download } from "lucide-react";
 import { Pagination } from "../Pagination";
+import { downloadCsv, type CsvValue } from "../../lib/csv";
 import { EmptyState, QueryState, TableStateRow, type QueryLike } from "./states";
 
 /**
@@ -17,6 +18,11 @@ import { EmptyState, QueryState, TableStateRow, type QueryLike } from "./states"
  * - `onRowClick`: baris bisa diklik & dijangkau keyboard (Enter/Spasi). Sengaja
  *   tanpa role="button" -- baris sering berisi tombol/select (nested-interactive).
  * - `renderExpanded`: baris tambahan di bawah baris (mis. form inline).
+ * - `exportName`: tombol "Unduh CSV" untuk SEMUA baris (urutan sort aktif,
+ *   bukan hanya halaman ini). Nilai per kolom dari `csvValue`, jatuh ke
+ *   `sortValue`; kolom tanpa keduanya (tombol aksi) tidak ikut.
+ * - `truncate` per kolom: teks panjang dipotong satu baris dengan tooltip --
+ *   nama klien 400 karakter dulu mendorong kolom lain keluar kartu.
  */
 
 export interface Column<T> {
@@ -27,6 +33,12 @@ export interface Column<T> {
   /** Aktifkan sort kolom ini. Kembalikan null untuk nilai kosong (selalu di akhir). */
   sortValue?: (row: T) => string | number | null | undefined;
   footer?: ReactNode;
+  /** Nilai untuk ekspor CSV; default `sortValue`. */
+  csvValue?: (row: T) => CsvValue;
+  /** Judul kolom di CSV bila `header` bukan teks polos. */
+  csvHeader?: string;
+  /** Potong teks panjang jadi satu baris (`max-w` 20rem) + tooltip dari nilai CSV/sort. */
+  truncate?: boolean;
   /** Kelas untuk sel isi (<td>) & footer -- tidak diterapkan ke header. */
   className?: string;
   headerClassName?: string;
@@ -73,6 +85,7 @@ export function DataTable<T>({
   label,
   mobileCards = true,
   plain = false,
+  exportName,
 }: {
   rows: T[] | undefined;
   columns: Column<T>[];
@@ -95,6 +108,8 @@ export function DataTable<T>({
   mobileCards?: boolean;
   /** Tanpa bingkai kartu -- untuk tabel yang sudah berada di dalam kartu lain. */
   plain?: boolean;
+  /** Nama file CSV (tanpa .csv); diisi = tombol "Unduh CSV" tampil. */
+  exportName?: string;
 }) {
   const [sort, setSort] = useState<SortState>(defaultSort);
   const [offset, setOffset] = useState(0);
@@ -114,6 +129,25 @@ export function DataTable<T>({
   const safeOffset = pageSize && offset >= total ? 0 : offset;
   const visible = pageSize ? sorted.slice(safeOffset, safeOffset + pageSize) : sorted;
   const hasFooter = columns.some((c) => c.footer !== undefined);
+
+  const csvColumns = columns.filter((c) => c.csvValue ?? c.sortValue);
+  function exportCsv() {
+    downloadCsv(
+      exportName ?? label,
+      csvColumns.map((c) => c.csvHeader ?? (typeof c.header === "string" ? c.header : c.key)),
+      sorted.map((row) => csvColumns.map((c) => (c.csvValue ?? c.sortValue)?.(row)))
+    );
+  }
+
+  function renderCell(c: Column<T>, row: T): ReactNode {
+    if (!c.truncate) return c.cell(row);
+    const raw = (c.csvValue ?? c.sortValue)?.(row);
+    return (
+      <span className="block max-w-[20rem] truncate" title={raw == null ? undefined : String(raw)}>
+        {c.cell(row)}
+      </span>
+    );
+  }
 
   function toggleSort(key: string) {
     setSort((prev) => {
@@ -238,8 +272,18 @@ export function DataTable<T>({
     </div>
   );
 
+  const exportBar = exportName && ready && total > 0 && csvColumns.length > 0 && (
+    <div className="flex justify-end">
+      <button type="button" className="btn-secondary flex items-center gap-1.5 text-xs" onClick={exportCsv}>
+        <Download className="h-3.5 w-3.5" aria-hidden="true" />
+        Unduh CSV ({total.toLocaleString("id-ID")} baris)
+      </button>
+    </div>
+  );
+
   return (
     <>
+      {exportBar}
       {cards}
       <div
         className={`${plain ? "" : "card p-0"} overflow-auto ${mobileCards ? "hidden sm:block" : ""}`}
@@ -271,7 +315,7 @@ export function DataTable<T>({
                       <button
                         type="button"
                         onClick={() => toggleSort(c.key)}
-                        className={`inline-flex items-center gap-1 hover:opacity-80 ${c.numeric ? "flex-row-reverse" : ""}`}
+                        className={`inline-flex min-h-[24px] items-center gap-1 hover:opacity-80 ${c.numeric ? "flex-row-reverse" : ""}`}
                       >
                         {c.header}
                         {active === "asc" ? (
@@ -308,7 +352,7 @@ export function DataTable<T>({
                     >
                       {columns.map((c) => (
                         <td key={c.key} className={`td ${c.numeric ? "num" : ""} ${c.className ?? ""}`}>
-                          {c.cell(row)}
+                          {renderCell(c, row)}
                         </td>
                       ))}
                     </tr>

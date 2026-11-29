@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
+from app.core.pagination import PageParams, set_total
 from app.core.permissions import FINANCE_ROLES, PAYMENT_REQUEST_ROLES
 from app.core.security import (
     get_current_user,
@@ -133,11 +134,17 @@ def execute_pr(pr_id: UUID, db: Session = Depends(get_db), user=Depends(get_curr
 
 @router.get("/invoices", response_model=list[InvoiceOut])
 def list_invoices(
+    response: Response,
     status_filter: InvoiceStatus | None = Query(None, alias="status"),
     client_id: str | None = Query(None),
+    page: PageParams = Depends(),
     db: Session = Depends(get_db),
 ):
-    return service.list_invoices(db, status=status_filter, client_id=client_id)
+    rows, total = service.list_invoices_page(
+        db, status=status_filter, client_id=client_id, limit=page.limit, offset=page.offset
+    )
+    set_total(response, total)
+    return rows
 
 
 @router.post("/invoices/generate", response_model=InvoiceOut, status_code=201)

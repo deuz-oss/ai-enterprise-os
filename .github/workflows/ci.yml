@@ -66,6 +66,10 @@ jobs:
         working-directory: frontend
         run: npm run build
 
+      - name: Anggaran ukuran bundle
+        working-directory: frontend
+        run: npm run size
+
   # Agen interview suara + avatar video PoC. Tiap komponen punya lock sendiri
   # (livekit-agents dikunci 1.7.1) -- avatar.py memakai kelas privat
   # LiveKit, tes agent memastikan import-nya masih ada.

@@ -231,7 +231,7 @@ export default function Employees() {
         </div>
       ),
     },
-    { key: "phone", header: "Telepon", cell: (e) => e.phone ?? "-" },
+    { key: "phone", header: "Telepon", cell: (e) => e.phone ?? "-", csvValue: (e) => e.phone },
     {
       key: "join_date",
       header: "Masuk",
@@ -642,6 +642,7 @@ export default function Employees() {
 
       <DataTable
         label="Daftar karyawan"
+        exportName="karyawan"
         rows={filteredEmployees}
         columns={employeeColumns}
         rowKey={(e) => e.id}

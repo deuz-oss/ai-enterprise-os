@@ -15,6 +15,7 @@ import {
   MONTH_NAMES,
   type PillTab,
   PillTabs,
+  TruncatedNotice,
 } from "../components/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, downloadFile, formatDate, formatRupiah } from "../api/client";
@@ -144,10 +145,11 @@ export default function Finance() {
       const params = new URLSearchParams();
       if (clientFilter) params.set("client_id", clientFilter);
       const qs = params.toString();
-      return api.get<InvoiceRow[]>(`/finance/invoices${qs ? `?${qs}` : ""}`);
+      return api.getPaged<InvoiceRow>(`/finance/invoices${qs ? `?${qs}` : ""}`);
     },
   });
-  const invoices = invoicesQuery.data;
+  const invoices = invoicesQuery.data?.data;
+  const invoicesTotal = invoicesQuery.data?.total;
   const { data: aging } = useQuery({
     queryKey: ["aging"],
     queryFn: () => api.get<AgingRow[]>("/finance/invoices/aging"),
@@ -351,6 +353,8 @@ export default function Finance() {
       header: "Klien",
       cell: (i) => clientName(i.client_id),
       sortValue: (i) => clientName(i.client_id),
+
+      truncate: true,
     },
     {
       key: "period",
@@ -358,6 +362,7 @@ export default function Finance() {
       className: "whitespace-nowrap",
       cell: (i) => `${String(i.month).padStart(2, "0")}/${i.year}`,
       sortValue: (i) => i.year * 100 + i.month,
+      csvValue: (i) => `${String(i.month).padStart(2, "0")}/${i.year}`,
     },
     {
       key: "payroll_total",
@@ -690,8 +695,10 @@ export default function Finance() {
         </select>
       </div>
 
+      <TruncatedNotice shown={invoices?.length} total={invoicesTotal} noun="invoice" />
       <DataTable
         label="Daftar invoice"
+        exportName="invoice"
         rows={filteredInvoices}
         columns={invoiceColumns}
         rowKey={(i) => i.id}

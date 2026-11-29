@@ -4,31 +4,33 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
+from app.core.validation import BoundedDate, Name200, Name255, Str50, Str60, Str255, Str500
 from app.modules.clients.models import ClientStatus, DocumentType
 
 
+# Batas mengikuti panjang kolom di clients/models.py (audit 2026-11-11 C11).
 class ClientCreate(BaseModel):
-    name: str
-    npwp: str | None = None
-    address: str | None = None
-    pic_name: str | None = None
-    pic_phone: str | None = None
-    pic_email: str | None = None
-    contract_start: date | None = None
-    contract_end: date | None = None
+    name: Name255
+    npwp: Str50 | None = None
+    address: Str500 | None = None
+    pic_name: Str255 | None = None
+    pic_phone: Str60 | None = None
+    pic_email: Str255 | None = None
+    contract_start: BoundedDate | None = None
+    contract_end: BoundedDate | None = None
     lead_id: UUID | None = None
 
 
 class ClientUpdate(BaseModel):
-    name: str | None = None
-    npwp: str | None = None
-    address: str | None = None
-    pic_name: str | None = None
-    pic_phone: str | None = None
-    pic_email: str | None = None
+    name: Name255 | None = None
+    npwp: Str50 | None = None
+    address: Str500 | None = None
+    pic_name: Str255 | None = None
+    pic_phone: Str60 | None = None
+    pic_email: Str255 | None = None
     status: ClientStatus | None = None
-    contract_start: date | None = None
-    contract_end: date | None = None
+    contract_start: BoundedDate | None = None
+    contract_end: BoundedDate | None = None
 
 
 class ClientOut(BaseModel):
@@ -77,16 +79,16 @@ class ClientPortalAccessOut(BaseModel):
 
 
 class ClientSiteCreate(BaseModel):
-    name: str
-    address: str | None = None
+    name: Name200
+    address: Str500 | None = None
     latitude: Decimal
     longitude: Decimal
     radius_meters: int
 
 
 class ClientSiteUpdate(BaseModel):
-    name: str | None = None
-    address: str | None = None
+    name: Name200 | None = None
+    address: Str500 | None = None
     latitude: Decimal | None = None
     longitude: Decimal | None = None
     radius_meters: int | None = None

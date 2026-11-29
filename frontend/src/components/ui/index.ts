@@ -15,6 +15,7 @@ export { HeaderCanvas, type DateRangeOption } from "./HeaderCanvas";
 export { DonutChart, type DonutSlice } from "./DonutChart";
 export { PillTabs, type PillTab } from "./PillTabs";
 export { PreflightAlert } from "./PreflightAlert";
+export { TruncatedNotice } from "./TruncatedNotice";
 export { confirmToast, promptToast } from "./dialogToast";
 export {
   EmptyState,

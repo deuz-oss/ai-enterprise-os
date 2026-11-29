@@ -4,10 +4,13 @@ from uuid import UUID
 
 from fastapi import HTTPException
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core import errors
 from app.core.database import parse_uuid
 from app.core.money import ZERO, round_rupiah, to_decimal
+from app.core.pagination import paginate
 from app.modules import audit
 from app.modules.clients.models import Client
 from app.modules.finance.models import (
@@ -45,9 +48,42 @@ def _get_invoice(db: Session, invoice_id: str) -> Invoice:
     return invoice
 
 
-def _generate_invoice_no(db: Session) -> str:
-    count = db.scalar(select(func.count(Invoice.id))) or 0
-    return f"INV/{date.today().year}/{count + 1:04d}"
+def _max_trailing_seq(numbers) -> int:
+    """Urutan tertinggi dari nomor berpola `XXX/{tahun}/{urutan}`."""
+    best = 0
+    for number in numbers:
+        try:
+            best = max(best, int(str(number).rsplit("/", 1)[-1]))
+        except ValueError:
+            continue
+    return best
+
+
+def _generate_invoice_no(db: Session, bump: int = 0) -> str:
+    """Audit 2026-11-11 C9: dulu `COUNT(*) + 1` -- invoice yang dihapus
+    menurunkan COUNT sehingga nomor terakhir terpakai lagi, dan dua request
+    bersamaan mendapat nomor sama (UniqueConstraint -> 500). Kini MAX + 1
+    (urutan tetap berjalan lintas tahun seperti sebelumnya, tidak reset per
+    tahun) dan `_insert_with_number` mencoba ulang bila bertabrakan."""
+    seq = _max_trailing_seq(db.scalars(select(Invoice.invoice_no)).all())
+    return f"INV/{date.today().year}/{seq + 1 + bump:04d}"
+
+
+def _insert_with_number(db: Session, obj, column: str, generate, constraint: str) -> None:
+    """Tambah `obj` dengan nomor dokumen dari `generate(bump)`; bila nomor
+    bentrok (`constraint`), coba lagi sampai 5 kali. Pelanggaran constraint
+    lain tetap dilempar apa adanya."""
+    for attempt in range(5):
+        setattr(obj, column, generate(attempt))
+        try:
+            with db.begin_nested():
+                db.add(obj)
+                db.flush()
+            return
+        except IntegrityError as exc:
+            if constraint not in str(exc.orig) and column not in str(exc.orig):
+                raise
+    raise HTTPException(status_code=409, detail="Nomor dokumen bentrok, coba lagi")
 
 
 def select_billing_run(db: Session, client_id: UUID, year: int, month: int) -> PayrollRun | None:
@@ -89,9 +125,10 @@ def _resolve_billing_run(
         return run
     run = select_billing_run(db, client_id, year, month)
     if run is None:
-        raise HTTPException(
-            status_code=422,
-            detail=f"Belum ada payrol periode {month}/{year} untuk ditagihkan",
+        raise errors.rejection(
+            422,
+            f"Belum ada payrol periode {month}/{year} untuk ditagihkan",
+            errors.INVOICE_NO_PAYROLL,
         )
     return run
 
@@ -142,7 +179,9 @@ def generate_invoice(
         )
     ).scalar_one_or_none()
     if duplicate is not None:
-        raise HTTPException(status_code=409, detail="Invoice untuk periode ini sudah ada")
+        raise errors.rejection(
+            409, "Invoice untuk periode ini sudah ada", errors.INVOICE_PERIOD_EXISTS
+        )
 
     # Gerbang metered (Opsi G, aturan gagal bayar): cek saldo SEBELUM menulis
     # apa pun -- di titik ini auto-reload reaktif masih aman dijalankan.
@@ -171,7 +210,7 @@ def generate_invoice(
 
     invoice = Invoice(
         client_id=payload.client_id,
-        invoice_no=_generate_invoice_no(db),
+        invoice_no="",
         year=payload.year,
         month=payload.month,
         payroll_total=payroll_total,
@@ -187,8 +226,14 @@ def generate_invoice(
         due_date=date.today() + timedelta(days=default_due),
         notes=payload.notes,
     )
-    db.add(invoice)
-    db.flush()  # invoice.id terisi supaya bisa direferensikan ledger di bawah
+    # invoice.id terisi (flush) supaya bisa direferensikan ledger di bawah.
+    _insert_with_number(
+        db,
+        invoice,
+        "invoice_no",
+        lambda bump: _generate_invoice_no(db, bump),
+        "uq_invoice_tenant_no",
+    )
 
     from app.modules.billing.service import charge_metered_event
 
@@ -234,15 +279,30 @@ def generate_invoice(
     return invoice
 
 
-def list_invoices(
-    db: Session, status: InvoiceStatus | None = None, client_id: str | None = None
-) -> list[Invoice]:
+def _invoices_stmt(status: InvoiceStatus | None, client_id: str | None):
     stmt = select(Invoice).order_by(Invoice.created_at.desc())
     if status is not None:
         stmt = stmt.where(Invoice.status == status)
     if client_id:
         stmt = stmt.where(Invoice.client_id == parse_uuid(client_id))
-    return list(db.execute(stmt).scalars())
+    return stmt
+
+
+def list_invoices(
+    db: Session, status: InvoiceStatus | None = None, client_id: str | None = None
+) -> list[Invoice]:
+    return list(db.execute(_invoices_stmt(status, client_id)).scalars())
+
+
+def list_invoices_page(
+    db: Session,
+    status: InvoiceStatus | None = None,
+    client_id: str | None = None,
+    *,
+    limit: int,
+    offset: int = 0,
+) -> tuple[list[Invoice], int]:
+    return paginate(db, _invoices_stmt(status, client_id), limit, offset)
 
 
 def get_invoice(db: Session, invoice_id: str) -> Invoice:
@@ -577,9 +637,10 @@ def _pr_progress(db: Session, pr: PaymentRequest, steps: list[PRApprovalStep]) -
     }
 
 
-def _next_pr_number(db: Session) -> str:
-    count = db.scalar(select(func.count(PaymentRequest.id))) or 0
-    return f"PR/{date.today().year}/{count + 1:04d}"
+def _next_pr_number(db: Session, bump: int = 0) -> str:
+    """MAX + 1, bukan COUNT + 1 -- lihat `_generate_invoice_no`."""
+    seq = _max_trailing_seq(db.scalars(select(PaymentRequest.pr_number)).all())
+    return f"PR/{date.today().year}/{seq + 1 + bump:04d}"
 
 
 def create_payment_request(
@@ -604,13 +665,13 @@ def create_payment_request(
         if run_ref is None:
             raise HTTPException(status_code=404, detail="Payroll run tidak ditemukan")
         if run_ref.status.value != "final":
-            raise HTTPException(
-                status_code=422, detail="PR hanya untuk payroll run berstatus final"
+            raise errors.rejection(
+                422, "PR hanya untuk payroll run berstatus final", errors.PR_REQUIRES_FINAL_RUN
             )
         if amount <= 0:
             amount = sum(float(s.net_pay) for s in run_ref.slips)
     pr = PaymentRequest(
-        pr_number=_next_pr_number(db),
+        pr_number="",
         pr_type=pr_type,
         payroll_run_id=run_ref.id if run_ref else None,
         amount=round_rupiah(amount),
@@ -623,7 +684,9 @@ def create_payment_request(
         status=PaymentRequestStatus.waiting_superior,
         requester_id=user.id,
     )
-    db.add(pr)
+    _insert_with_number(
+        db, pr, "pr_number", lambda bump: _next_pr_number(db, bump), "uq_pr_tenant_number"
+    )
     db.commit()
     db.refresh(pr)
     audit.log_event(

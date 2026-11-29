@@ -4,6 +4,12 @@
 {$DOMAIN} {
 	encode gzip
 
+	# HSTS hanya di sini (lapisan TLS); header keamanan lain dari nginx
+	# frontend (frontend/nginx.conf). Tanpa `preload`: daftar preload browser
+	# sulit dicabut. Audit 2026-11-11 §14.
+	header Strict-Transport-Security "max-age=31536000; includeSubDomains"
+	header /api/* X-Content-Type-Options "nosniff"
+
 	# API & dokumen lokal → backend
 	handle /api/* {
 		reverse_proxy backend:8000
