@@ -17,16 +17,26 @@ Aturan:
   sengaja TIDAK memakai opsi bypass apa pun. Pemanggil publik (job portal)
   wajib sudah `set_tenant(...)` sebelum memanggil `load_index`.
 
+Kandidat yang sudah di-"lupakan" (hak hapus UU PDP) tidak lagi punya
+email/telepon/NIK di profilnya. Untuk entri aktifnya, identitas itu
+disimpan sebagai HMAC-SHA256 berkunci `SECRET_KEY` di `BlacklistEntry`
+(`*_hash`, diisi `talentpool.forget_candidate`) dan dicocokkan di sini
+dalam bentuk hash. Konsekuensi: mengganti `SECRET_KEY` memutus pencocokan
+hash lama (pencocokan via `candidate_id` tetap jalan).
+
 Daftar blacklist per tenant kecil, jadi pencocokan identitas dilakukan di
 Python (satu query JOIN per request) dan tidak butuh kolom/index baru.
 """
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import re
 from dataclasses import dataclass, field
 from uuid import UUID
 
+from app.core.config import get_settings
 from app.modules.blacklist.models import BlacklistEntry, BlacklistStatus
 from app.modules.recruitment.models import Candidate
 from sqlalchemy import select
@@ -64,28 +74,63 @@ def normalize_nik(value: str | None) -> str | None:
     return digits if len(digits) == _NIK_DIGITS else None
 
 
+# Versi + jenis identitas masuk ke pesan HMAC: hash NIK tidak pernah bisa
+# tertukar dengan hash email/telepon, dan skema bisa diganti tanpa bentrok.
+_HASH_DOMAIN = "aeos.blacklist.identity.v1"
+
+
+def identity_hash(kind: str, normalized: str) -> str:
+    """HMAC-SHA256 hex (64 karakter) dari identitas yang SUDAH dinormalisasi.
+
+    Bukan SHA polos: ruang NIK/telepon kecil, hash tanpa kunci gampang
+    di-brute-force kembali ke nilai aslinya."""
+    key = get_settings().secret_key.encode()
+    msg = f"{_HASH_DOMAIN}:{kind}:{normalized}".encode()
+    return hmac.new(key, msg, hashlib.sha256).hexdigest()
+
+
+def candidate_identity_hashes(candidate: Candidate) -> dict[str, str | None]:
+    """Hash identitas kandidat (`None` bila field kosong/tidak valid) --
+    disimpan ke `BlacklistEntry` sebelum profil kandidat dibersihkan."""
+    email = normalize_email(candidate.email)
+    phone = normalize_phone(candidate.phone)
+    nik = normalize_nik(candidate.ktp_no)
+    return {
+        "email_hash": identity_hash("email", email) if email else None,
+        "phone_hash": identity_hash("phone", phone) if phone else None,
+        "nik_hash": identity_hash("nik", nik) if nik else None,
+    }
+
+
 @dataclass(frozen=True)
 class BlacklistIndex:
     candidate_ids: frozenset[UUID] = field(default_factory=frozenset)
     emails: frozenset[str] = field(default_factory=frozenset)
     phones: frozenset[str] = field(default_factory=frozenset)
     niks: frozenset[str] = field(default_factory=frozenset)
+    # Identitas kandidat ter-blacklist yang sudah dilupakan (hanya hash).
+    email_hashes: frozenset[str] = field(default_factory=frozenset)
+    phone_hashes: frozenset[str] = field(default_factory=frozenset)
+    nik_hashes: frozenset[str] = field(default_factory=frozenset)
 
     def match_reasons(self, candidate: Candidate) -> list[str]:
         """Dasar kecocokan (`candidate_id`/`email`/`phone`/`nik`) -- untuk
-        audit internal. List kosong = tidak ter-blacklist."""
+        audit internal. List kosong = tidak ter-blacklist. Cocok lewat hash
+        dilaporkan dengan nama yang sama (sumbernya tidak relevan bagi
+        pemanggil)."""
         reasons: list[str] = []
         if candidate.id in self.candidate_ids:
             reasons.append("candidate_id")
-        email = normalize_email(candidate.email)
-        if email and email in self.emails:
-            reasons.append("email")
-        phone = normalize_phone(candidate.phone)
-        if phone and phone in self.phones:
-            reasons.append("phone")
-        nik = normalize_nik(candidate.ktp_no)
-        if nik and nik in self.niks:
-            reasons.append("nik")
+        checks = (
+            ("email", normalize_email(candidate.email), self.emails, self.email_hashes),
+            ("phone", normalize_phone(candidate.phone), self.phones, self.phone_hashes),
+            ("nik", normalize_nik(candidate.ktp_no), self.niks, self.nik_hashes),
+        )
+        for kind, value, plain, hashed in checks:
+            if not value:
+                continue
+            if value in plain or (hashed and identity_hash(kind, value) in hashed):
+                reasons.append(kind)
         return reasons
 
     def matches(self, candidate: Candidate) -> bool:
@@ -93,17 +138,20 @@ class BlacklistIndex:
 
 
 def load_index(db: Session) -> BlacklistIndex:
-    """Satu query: kandidat yang punya entri approved di tenant aktif."""
+    """Satu query: kandidat (+ entrinya) yang punya entri approved di tenant aktif."""
     rows = db.execute(
-        select(Candidate)
+        select(Candidate, BlacklistEntry)
         .join(BlacklistEntry, BlacklistEntry.candidate_id == Candidate.id)
         .where(BlacklistEntry.status == BlacklistStatus.approved)
-    ).scalars()
+    ).all()
     ids: set[UUID] = set()
     emails: set[str] = set()
     phones: set[str] = set()
     niks: set[str] = set()
-    for cand in rows:
+    email_hashes: set[str] = set()
+    phone_hashes: set[str] = set()
+    nik_hashes: set[str] = set()
+    for cand, entry in rows:
         ids.add(cand.id)
         if email := normalize_email(cand.email):
             emails.add(email)
@@ -111,11 +159,20 @@ def load_index(db: Session) -> BlacklistIndex:
             phones.add(phone)
         if nik := normalize_nik(cand.ktp_no):
             niks.add(nik)
+        if entry.email_hash:
+            email_hashes.add(entry.email_hash)
+        if entry.phone_hash:
+            phone_hashes.add(entry.phone_hash)
+        if entry.nik_hash:
+            nik_hashes.add(entry.nik_hash)
     return BlacklistIndex(
         candidate_ids=frozenset(ids),
         emails=frozenset(emails),
         phones=frozenset(phones),
         niks=frozenset(niks),
+        email_hashes=frozenset(email_hashes),
+        phone_hashes=frozenset(phone_hashes),
+        nik_hashes=frozenset(nik_hashes),
     )
 
 

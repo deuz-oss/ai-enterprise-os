@@ -6,6 +6,14 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/id/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed — "Lupakan kandidat" kini menghapus NIK, alamat, dan tanggal lahir (UU PDP)
+
+Menutup PRD §15 #8.
+
+- `forget_candidate` mengosongkan semua data pribadi di profil kandidat (NIK, alamat, tanggal & tempat lahir, agama, gender, status nikah, golongan darah, pendidikan, gaji harapan, deskripsi, dll.), menghapus riwayat pengalaman, dan menghapus file CV asli/standar serta foto dari storage.
+- Blacklist tetap jalan: bila kandidat punya entri blacklist aktif, yang disimpan hanya hash HMAC-SHA256 (kunci `SECRET_KEY`) dari NIK/email/telepon di entri tersebut. Pendaftaran ulang dengan identitas yang sama tetap tertangkap. Entri yang ditolak membuang hash-nya. Mengganti `SECRET_KEY` memutus pencocokan hash lama.
+- Migrasi `a7c3e9f1b2d4`: kolom `nik_hash`, `email_hash`, `phone_hash` di `blacklist_entries`.
+
 ### Changed — Kolom rupiah di Rate Configuration & tautan Overview mengikuti izin
 
 Lanjutan audit 2026-11-11. Frontend saja.
