@@ -8,6 +8,15 @@ import {
   Track,
 } from "livekit-client";
 import { api } from "../api/client";
+import { InterviewRoom } from "../components/interview/InterviewRoom";
+import {
+  type AgentState,
+  lastCandidateTurn,
+  markDisowned,
+  parseAgentState,
+  type TranscriptSegment,
+  upsertSegment,
+} from "../lib/liveTranscript";
 
 /** Panggilan suara real-time AI Interview (Fase 2, self-hosted: LiveKit +
  * Whisper + LLM yang sama (core/llm.py) + facebook/mms-tts-ind). Backend
@@ -17,8 +26,12 @@ import { api } from "../api/client";
  * Avatar video PoC (avatar-worker/): bila agen memakai avatar, wajah AI
  * datang dari peserta terpisah yang ditandai atribut resmi LiveKit
  * `lk.publish_on_behalf`. Tanpa avatar (voice-only / fallback) tampilan
- * tetap seperti panggilan suara biasa. Kamera kandidat tidak pernah
- * dinyalakan -- video kandidat tidak diambil apalagi dinilai. */
+ * tile pewawancara menampilkan ikon AI.
+ *
+ * Tampilan saat tersambung = ruang video call (components/interview/
+ * InterviewRoom.tsx): tile pewawancara & kandidat, transkrip langsung kedua
+ * pihak, bilah kontrol. Kamera kandidat TIDAK dikirim ke LiveKit/agen --
+ * hanya tampil di layar kandidat (dan direkam di browser bila diizinkan). */
 
 const ATTRIBUTE_PUBLISH_ON_BEHALF = "lk.publish_on_behalf";
 
@@ -33,6 +46,9 @@ const ATTRIBUTE_PUBLISH_ON_BEHALF = "lk.publish_on_behalf";
 const TOPIC_TRANSCRIPTION = "lk.transcription";
 const ATTR_TRANSCRIBED_TRACK = "lk.transcribed_track_id";
 const ATTR_FINAL = "lk.transcription_final";
+const ATTR_SEGMENT_ID = "lk.segment_id";
+// Status agen LiveKit Agents: initializing | listening | thinking | speaking.
+const ATTR_AGENT_STATE = "lk.agent.state";
 // Harus sama dengan DISOWN_RPC_METHOD di agent/main.py.
 const DISOWN_RPC = "aeos.disown_last_answer";
 
@@ -145,6 +161,13 @@ function isAvatar(participant: Participant): boolean {
   return Boolean(participant.attributes?.[ATTRIBUTE_PUBLISH_ON_BEHALF]);
 }
 
+/** Agen pewawancara (bukan peserta avatar yang menerbitkan video atas namanya). */
+function findAgent(room: Room): Participant | undefined {
+  return [...room.remoteParticipants.values()].find(
+    (p) => p.kind === ParticipantKind.AGENT && !isAvatar(p)
+  );
+}
+
 interface VoiceSession {
   url: string;
   token: string;
@@ -152,19 +175,30 @@ interface VoiceSession {
 
 type CallState = "idle" | "checking" | "noisy" | "connecting" | "connected" | "ended" | "error";
 
-interface Heard {
-  text: string;
-  // Giliran kandidat sudah ditutup (pewawancara bicara lagi) -> teks
-  // berikutnya giliran baru, bukan lanjutan.
-  closed: boolean;
-  disowned: boolean;
+/** Kamera kandidat: resolusi kecil cukup untuk tile & rekaman, hemat unggahan. */
+const CAMERA_CONSTRAINTS: MediaStreamConstraints = {
+  video: { width: { ideal: 640 }, height: { ideal: 360 }, facingMode: "user" },
+  audio: false,
+};
+
+function cameraErrorMessage(err: unknown): string {
+  const name = err instanceof Error ? err.name : "";
+  return name === "NotAllowedError"
+    ? "Kamera tidak diizinkan. Interview tetap berjalan dengan suara saja."
+    : "Kamera tidak dapat dinyalakan. Interview tetap berjalan dengan suara saja.";
 }
 
 export function AIInterviewVoiceCall({
   token,
+  title,
+  interviewerName = "Pewawancara AI",
+  candidateName = "Anda",
   onEnded,
 }: {
   token: string;
+  title: string;
+  interviewerName?: string;
+  candidateName?: string;
   onEnded: (lastHeard: string | null) => void;
 }) {
   const [callState, setCallState] = useState<CallState>("idle");
@@ -181,11 +215,19 @@ export function AIInterviewVoiceCall({
   const [avatarTrack, setAvatarTrack] = useState<RemoteTrack | null>(null);
   const [level, setLevel] = useState(0);
   const [roomVoiced, setRoomVoiced] = useState(0);
-  const [heard, setHeard] = useState<Heard | null>(null);
+  // Transkrip langsung kedua pihak (segmen per lk.segment_id).
+  const [segments, setSegments] = useState<TranscriptSegment[]>([]);
   // Salinan untuk handler LiveKit (closure tidak melihat state terbaru).
-  const heardRef = useRef<Heard | null>(null);
-  heardRef.current = heard;
+  const segmentsRef = useRef<TranscriptSegment[]>([]);
+  segmentsRef.current = segments;
   const [disownError, setDisownError] = useState(false);
+  const [agentState, setAgentState] = useState<AgentState | null>(null);
+  const [candidateSpeaking, setCandidateSpeaking] = useState(false);
+  const [startedAt, setStartedAt] = useState(0);
+  const [cameraStream, setCameraStream] = useState<MediaStream | null>(null);
+  const cameraRef = useRef<MediaStream | null>(null);
+  cameraRef.current = cameraStream;
+  const [cameraError, setCameraError] = useState<string | null>(null);
 
   // `callState` ikut jadi dependensi: track avatar sering sudah tersubscribe
   // saat startCall masih menunggu izin mikrofon (state "connecting"), ketika
@@ -203,8 +245,28 @@ export function AIInterviewVoiceCall({
   useEffect(() => {
     return () => {
       roomRef.current?.disconnect();
+      cameraRef.current?.getTracks().forEach((t) => t.stop());
     };
   }, []);
+
+  function stopCamera() {
+    cameraRef.current?.getTracks().forEach((t) => t.stop());
+    setCameraStream(null);
+  }
+
+  async function startCamera() {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setCameraError("Browser ini tidak mendukung kamera. Interview tetap berjalan dengan suara saja.");
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia(CAMERA_CONSTRAINTS);
+      setCameraError(null);
+      setCameraStream(stream);
+    } catch (err) {
+      setCameraError(cameraErrorMessage(err));
+    }
+  }
 
   async function checkRoom() {
     setCallState("checking");
@@ -221,6 +283,7 @@ export function AIInterviewVoiceCall({
 
   function showStartError(err: unknown) {
     roomRef.current?.disconnect();
+    stopCamera();
     const name = err instanceof Error ? err.name : "";
     setErrorMsg(
       name === "NotAllowedError"
@@ -233,11 +296,14 @@ export function AIInterviewVoiceCall({
   async function startCall(roomCheck: RoomCheck, voiced: number) {
     setCallState("connecting");
     setErrorMsg(null);
+    setSegments([]);
     try {
       const session = await api.post<VoiceSession>(`/ai-interview/session/${token}/voice/start`, {
         room_check: roomCheck,
         voiced_sec: voiced,
       });
+      // Kamera opsional: ditolak/tidak ada -> interview tetap jalan (suara saja).
+      if (!cameraRef.current) await startCamera();
       const room = new Room();
       roomRef.current = room;
 
@@ -268,50 +334,66 @@ export function AIInterviewVoiceCall({
       room.on(RoomEvent.ParticipantDisconnected, (participant) => {
         if (isAvatar(participant)) setAvatarTrack(null);
       });
+      // Status agen (mendengarkan/berpikir/berbicara) dari atribut resmi
+      // LiveKit Agents -> label & cincin "sedang bicara" di tile pewawancara.
+      const syncAgentState = () => {
+        setAgentState(parseAgentState(findAgent(room)?.attributes?.[ATTR_AGENT_STATE]));
+      };
+      room.on(RoomEvent.ParticipantAttributesChanged, syncAgentState);
+      room.on(RoomEvent.ParticipantConnected, syncAgentState);
+      room.on(RoomEvent.ActiveSpeakersChanged, (speakers) => {
+        setCandidateSpeaking(speakers.some((p) => p.identity === room.localParticipant.identity));
+      });
       room.on(RoomEvent.Disconnected, () => {
         if (!connectedRef.current) return; // gagal tersambung -> ditangani catch
+        stopCamera();
         setCallState("ended");
-        const last = heardRef.current;
-        onEnded(last && !last.disowned ? last.text : null);
+        onEnded(lastCandidateTurn(segmentsRef.current)?.text ?? null);
       });
-      // "Yang kami dengar": transkrip final giliran kandidat sendiri.
+      // Transkrip kedua pihak. Giliran kandidat ditandai
+      // lk.transcribed_track_id = track mikrofon kandidat sendiri; ucapan
+      // pewawancara ditulis bertahap mengikuti audio -> dibaca per potongan.
       room.registerTextStreamHandler(TOPIC_TRANSCRIPTION, async (reader) => {
         const attrs = reader.info.attributes ?? {};
-        const text = (await reader.readAll()).trim();
+        const id = attrs[ATTR_SEGMENT_ID] || reader.info.id;
         const micSid = room.localParticipant.getTrackPublication(Track.Source.Microphone)?.trackSid;
         const mine = Boolean(micSid) && attrs[ATTR_TRANSCRIBED_TRACK] === micSid;
-        if (!mine) {
-          // Pewawancara bicara: giliran kandidat sebelumnya ditutup.
-          setHeard((cur) => (cur ? { ...cur, closed: true } : cur));
+        if (mine) {
+          const text = await reader.readAll();
+          const final = attrs[ATTR_FINAL] === "true";
+          if (final) setDisownError(false);
+          setSegments((cur) => upsertSegment(cur, { id, speaker: "candidate", text, final }));
           return;
         }
-        if (attrs[ATTR_FINAL] !== "true" || !text) return;
-        setDisownError(false);
-        setHeard((cur) =>
-          cur && !cur.closed && !cur.disowned
-            ? { ...cur, text: `${cur.text} ${text}` }
-            : { text, closed: false, disowned: false }
-        );
+        let text = "";
+        for await (const chunk of reader) {
+          text += chunk;
+          const soFar = text;
+          setSegments((cur) => upsertSegment(cur, { id, speaker: "ai", text: soFar, final: false }));
+        }
+        setSegments((cur) => upsertSegment(cur, { id, speaker: "ai", text, final: true }));
       });
 
       await room.connect(session.url, session.token);
       await room.localParticipant.setMicrophoneEnabled(true);
       connectedRef.current = true;
+      syncAgentState();
+      setStartedAt(Date.now());
       setCallState("connected");
     } catch (err) {
       showStartError(err);
     }
   }
 
+  const disownable = lastCandidateTurn(segments);
+
   async function disownHeard() {
     const room = roomRef.current;
-    const current = heardRef.current;
-    if (!room || !current || current.disowned) return;
-    setHeard({ ...current, disowned: true });
+    const current = lastCandidateTurn(segmentsRef.current);
+    if (!room || !current) return;
+    setSegments((cur) => markDisowned(cur, current.segmentIds));
     // Agen (bukan avatar) yang mengabaikan giliran itu & meminta jawaban ulang.
-    const agent = [...room.remoteParticipants.values()].find(
-      (p) => p.kind === ParticipantKind.AGENT && !isAvatar(p)
-    );
+    const agent = findAgent(room);
     const [saved, told] = await Promise.all([
       disownToBackend(token, current.text, true),
       agent
@@ -336,6 +418,40 @@ export function AIInterviewVoiceCall({
     setMicEnabled(next);
   }
 
+  function toggleCamera() {
+    if (cameraRef.current) stopCamera();
+    else void startCamera();
+  }
+
+  if (callState === "connected") {
+    return (
+      <>
+        <div ref={audioContainerRef} className="hidden" />
+        <InterviewRoom
+          title={title}
+          interviewerName={interviewerName}
+          candidateName={candidateName}
+          avatarVideoRef={videoRef}
+          hasAvatarVideo={Boolean(avatarTrack)}
+          cameraStream={cameraStream}
+          cameraError={cameraError}
+          recordingVideo={false}
+          agentState={agentState}
+          candidateSpeaking={candidateSpeaking}
+          micEnabled={micEnabled}
+          segments={segments}
+          disownableKey={disownable?.key ?? null}
+          disownError={disownError}
+          startedAt={startedAt}
+          onToggleMic={toggleMic}
+          onToggleCamera={toggleCamera}
+          onDisown={disownHeard}
+          onEnd={endCall}
+        />
+      </>
+    );
+  }
+
   return (
     <div className="card space-y-4">
       <div ref={audioContainerRef} className="hidden" />
@@ -343,12 +459,12 @@ export function AIInterviewVoiceCall({
       {callState === "idle" && (
         <>
           <p className="text-sm text-[var(--text-muted)]">
-            Ini interview suara langsung dengan AI — pewawancara dapat tampil sebagai avatar
-            video buatan AI. Pastikan mikrofon Anda aktif dan Anda berada di tempat yang tenang.
-            Klik tombol di bawah untuk mulai.
+            Ini interview video langsung dengan pewawancara AI. Pastikan mikrofon dan kamera Anda
+            aktif dan Anda berada di tempat yang tenang. Selama interview, percakapan tampil
+            sebagai transkrip di samping layar. Klik tombol di bawah untuk mulai.
           </p>
           <button className="btn w-full" onClick={checkRoom}>
-            Mulai Panggilan
+            Mulai Interview
           </button>
         </>
       )}
@@ -386,61 +502,11 @@ export function AIInterviewVoiceCall({
       )}
 
       {callState === "connecting" && (
-        <p className="text-sm text-[var(--text-muted)]">Menyambungkan panggilan...</p>
-      )}
-
-      {callState === "connected" && (
-        <>
-          {avatarTrack && (
-            <figure className="space-y-2">
-              <div className="mx-auto aspect-square w-full max-w-xs overflow-hidden rounded-lg border border-[var(--border)] bg-black">
-                <video
-                  ref={videoRef}
-                  autoPlay
-                  playsInline
-                  muted
-                  className="h-full w-full object-cover"
-                  aria-label="Video avatar pewawancara AI"
-                />
-              </div>
-              <figcaption className="text-center text-xs text-[var(--text-muted)]">
-                Pewawancara ini avatar video buatan AI, bukan orang sungguhan. Kamera Anda tidak
-                digunakan.
-              </figcaption>
-            </figure>
-          )}
-          <p className="text-sm font-medium text-emerald-700 dark:text-emerald-400">
-            🔴 Panggilan berlangsung — AI sedang mendengarkan.
-          </p>
-          {heard && (
-            <div className="space-y-2 rounded border border-[var(--border)] p-3 text-sm" aria-live="polite">
-              <p className="text-xs text-[var(--text-muted)]">Yang kami dengar dari Anda:</p>
-              <p className={heard.disowned ? "text-[var(--text-muted)] line-through" : ""}>{heard.text}</p>
-              {heard.disowned ? (
-                <p className="text-xs text-[var(--text-muted)]">
-                  Diabaikan — pewawancara akan meminta Anda menjawab ulang.
-                  {disownError && " (Catatan tidak terkirim sepenuhnya; tetap jawab ulang.)"}
-                </p>
-              ) : (
-                <button className="btn-secondary text-xs" onClick={disownHeard}>
-                  Bukan suara saya
-                </button>
-              )}
-            </div>
-          )}
-          <div className="flex gap-2">
-            <button className="btn-secondary flex-1" onClick={toggleMic}>
-              {micEnabled ? "Matikan Mic" : "Nyalakan Mic"}
-            </button>
-            <button className="btn flex-1" onClick={endCall}>
-              Akhiri Panggilan
-            </button>
-          </div>
-        </>
+        <p className="text-sm text-[var(--text-muted)]">Menyambungkan ke ruang interview...</p>
       )}
 
       {callState === "ended" && (
-        <p className="text-sm text-[var(--text-muted)]">Panggilan selesai, memproses hasil...</p>
+        <p className="text-sm text-[var(--text-muted)]">Interview selesai, memproses hasil...</p>
       )}
 
       {callState === "error" && (

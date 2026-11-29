@@ -316,6 +316,7 @@ export default function AIInterviewSession() {
       ) : data.mode === "realtime_voice" ? (
         <AIInterviewVoiceCall
           token={token!}
+          title={data.title}
           onEnded={(heard) => {
             setLastHeard(heard);
             setSubmitted(true);
