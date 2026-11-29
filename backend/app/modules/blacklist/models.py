@@ -17,7 +17,7 @@ from uuid import UUID, uuid4
 
 from app.core.database import Base
 from app.core.tenancy import TenantMixin
-from sqlalchemy import DateTime, Enum, ForeignKey, Index, Text
+from sqlalchemy import DateTime, Enum, ForeignKey, Index, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.sql import func
 
@@ -50,3 +50,12 @@ class BlacklistEntry(TenantMixin, Base):
     reviewed_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     review_notes: Mapped[str | None] = mapped_column(Text)
+    # Hak hapus subjek data (UU PDP) vs blacklist: saat kandidat dengan
+    # entri aktif (menunggu_review/disetujui) di-"lupakan", NIK/email/telepon
+    # dihapus dari `candidates` dan yang tersisa HANYA HMAC-SHA256-nya di sini
+    # (lihat `matching.identity_hash`). Tidak bisa dibalik ke data asli,
+    # cukup untuk mencocokkan pendaftaran ulang. Kosong selama data asli
+    # masih ada di profil kandidat; dikosongkan lagi bila permintaan ditolak.
+    nik_hash: Mapped[str | None] = mapped_column(String(64), default=None)
+    email_hash: Mapped[str | None] = mapped_column(String(64), default=None)
+    phone_hash: Mapped[str | None] = mapped_column(String(64), default=None)

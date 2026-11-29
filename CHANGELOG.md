@@ -57,6 +57,14 @@ Sumber: `docs/design/FULL_AUDIT-2026-11-11.md` §7 U3, U4, U7, §9. Frontend saj
 - **Daftar Karyawan:** tabel kini mulai di ±390 px pada 1280×720 (dulu 593 px, di bawah lipatan). Header salam diganti `PageHeader`; empat `KpiCard` menjadi satu deret ringkas (`KpiStrip`, komponen baru); digest kepatuhan dan "Tanya Kontrak (AI)" dilipat jadi satu baris masing-masing (digest menampilkan jumlah per jenis dan terbuka otomatis dari tautan `#kepatuhan`); antrean koreksi absensi, lembur, dan cuti dipindah ke bawah tabel, jumlah yang menunggu tampil di deret KPI sebagai tautan.
 - Tombol "Tutup" form karyawan baru memakai gaya sekunder (U6).
 
+### Fixed — "Lupakan kandidat" kini menghapus NIK, alamat, dan tanggal lahir (UU PDP)
+
+Menutup PRD §15 #8.
+
+- `forget_candidate` mengosongkan semua data pribadi di profil kandidat (NIK, alamat, tanggal & tempat lahir, agama, gender, status nikah, golongan darah, pendidikan, gaji harapan, deskripsi, dll.), menghapus riwayat pengalaman, dan menghapus file CV asli/standar serta foto dari storage.
+- Blacklist tetap jalan: bila kandidat punya entri blacklist aktif, yang disimpan hanya hash HMAC-SHA256 (kunci `SECRET_KEY`) dari NIK/email/telepon di entri tersebut. Pendaftaran ulang dengan identitas yang sama tetap tertangkap. Entri yang ditolak membuang hash-nya. Mengganti `SECRET_KEY` memutus pencocokan hash lama.
+- Migrasi `a7c3e9f1b2d4`: kolom `nik_hash`, `email_hash`, `phone_hash` di `blacklist_entries`.
+
 ### Changed — Kolom rupiah di Rate Configuration & tautan Overview mengikuti izin
 
 Lanjutan audit 2026-11-11. Frontend saja.

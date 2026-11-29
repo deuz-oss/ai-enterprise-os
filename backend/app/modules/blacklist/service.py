@@ -136,6 +136,10 @@ def review_entry(
     entry.reviewed_by = user.id
     entry.reviewed_at = datetime.now(UTC)
     entry.review_notes = notes
+    if decision == BlacklistStatus.rejected:
+        # Hash identitas kandidat yang sudah dilupakan hanya boleh hidup
+        # selama ada dasar blacklist; permintaan ditolak -> ikut dibuang.
+        entry.nik_hash = entry.email_hash = entry.phone_hash = None
     db.commit()
     db.refresh(entry)
 

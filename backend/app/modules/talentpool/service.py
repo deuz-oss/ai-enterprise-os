@@ -885,9 +885,72 @@ def get_talentpool_detail(db: Session, candidate_id: str) -> dict:
     return row
 
 
+# Field `Candidate` berisi data pribadi subjek -- dikosongkan saat "forget".
+# Yang dipertahankan hanya data proses (status, sumber, referensi internal,
+# pool/level posisi, referral untuk jejak reward) tanpa nilai identitas.
+_FORGET_SCRUB_FIELDS = (
+    "phone",
+    "email",
+    "city",
+    "education",
+    "experience_years",
+    "current_company",
+    "expected_salary",
+    "skills",
+    "skills_json",
+    "cv_object_key",
+    "cv_file_name",
+    "photo_object_key",
+    "gender",
+    "current_position",
+    "birthdate",
+    "birthplace",
+    "address",
+    "ktp_no",
+    "marital_status",
+    "blood_type",
+    "religion",
+    "languages_json",
+    "description",
+    "school",
+    "education_level",
+)
+
+
+def _keep_blacklist_identity(db: Session, candidate: Candidate) -> int:
+    """Sebelum NIK/email/telepon dihapus: simpan HMAC-nya di entri blacklist
+    AKTIF (menunggu_review/disetujui) supaya pendaftaran ulang subjek yang
+    ter-blacklist tetap tertangkap. Kandidat tanpa entri aktif -> tidak ada
+    yang disimpan. Mengembalikan jumlah entri yang diberi hash."""
+    from app.modules.blacklist.models import BlacklistEntry, BlacklistStatus
+
+    entries = (
+        db.execute(
+            select(BlacklistEntry).where(
+                BlacklistEntry.candidate_id == candidate.id,
+                BlacklistEntry.status.in_((BlacklistStatus.pending, BlacklistStatus.approved)),
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if not entries:
+        return 0
+    hashes = blacklist_matching.candidate_identity_hashes(candidate)
+    for entry in entries:
+        # Forget kedua kalinya: profil sudah kosong, jangan timpa hash lama.
+        for column, value in hashes.items():
+            if value:
+                setattr(entry, column, value)
+    return len(entries)
+
+
 def forget_candidate(db: Session, *, user, candidate_id: str) -> dict:
-    """Hak hapus subjek data (UU PDP, PRD §10.5): hapus profil & snapshot,
-    scrub PII kandidat. Jejak audit tetap tanpa data pribadi."""
+    """Hak hapus subjek data (UU PDP, PRD §10.5): hapus profil, snapshot,
+    riwayat pengalaman & file (CV, foto), scrub semua PII kandidat termasuk
+    NIK, alamat, tanggal & tempat lahir. Jejak audit tetap tanpa data
+    pribadi. Kandidat ber-entri blacklist aktif menyisakan hash identitas
+    di entri itu saja (lihat `_keep_blacklist_identity`)."""
     candidate = db.get(Candidate, parse_uuid(candidate_id))
     if candidate is None:
         raise HTTPException(status_code=404, detail="Kandidat tidak ditemukan")
@@ -895,14 +958,22 @@ def forget_candidate(db: Session, *, user, candidate_id: str) -> dict:
         db.execute(select(CvIntake).where(CvIntake.candidate_id == candidate.id)).scalars().all()
     )
     removed = {"intakes": len(intakes), "versions": 0}
-    for i in intakes:
-        db.delete(i)
     versions = (
         db.execute(select(StandardCvVersion).where(StandardCvVersion.candidate_id == candidate.id))
         .scalars()
         .all()
     )
     removed["versions"] = len(versions)
+    # File CV asli/standar & foto = data pribadi utuh. Dihapus dulu sebelum
+    # commit: gagal hapus -> error & transaksi DB tidak jadi (aman diulang,
+    # delete_object idempoten), bukan diam-diam meninggalkan file.
+    object_keys = {i.object_key for i in intakes} | {v.object_key for v in versions}
+    object_keys |= {k for k in (candidate.cv_object_key, candidate.photo_object_key) if k}
+    for key in sorted(object_keys):
+        storage.delete_object(key)
+    removed["files"] = len(object_keys)
+    for i in intakes:
+        db.delete(i)
     for v in versions:
         db.delete(v)
     # AI Interview: jawaban, transkrip & hasil AI juga data pribadi subjek
@@ -925,12 +996,12 @@ def forget_candidate(db: Session, *, user, candidate_id: str) -> dict:
         purge_response(r, PURGE_REASON_SUBJECT_ERASURE)
     removed["ai_interviews"] = len(responses)
     removed["photo"] = 1 if candidate.photo_object_key else 0
-    candidate.photo_object_key = None
+    removed["experiences"] = len(candidate.experiences)
+    candidate.experiences.clear()
+    removed["blacklist_identity_kept"] = _keep_blacklist_identity(db, candidate)
+    for name in _FORGET_SCRUB_FIELDS:
+        setattr(candidate, name, None)
     candidate.full_name = FORGOTTEN_CANDIDATE_NAME
-    candidate.phone = None
-    candidate.email = None
-    candidate.city = None
-    candidate.skills = None
     candidate.notes = "Data pribadi dihapus permintaan subjek (UU PDP)"
     db.commit()
     audit.log_event(
