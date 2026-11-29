@@ -231,8 +231,9 @@ class InterviewAgent(Agent):
     async def end_interview(
         self, context: RunContext, candidate_requested_stop: bool = False
     ) -> str:
-        """Panggil SETELAH semua pertanyaan diajukan (next_question menyatakan
-        selesai) -- menandai percakapan selesai, memicu penilaian, lalu
+        """Panggil SETELAH semua pertanyaan diajukan DAN kandidat sudah
+        ditawari bertanya (sesi tanya jawab dari next_question) dan tidak punya
+        pertanyaan lagi -- menandai percakapan selesai, memicu penilaian, lalu
         mengucapkan penutup yang diberikan tool ini. `candidate_requested_stop=true`
         hanya bila kandidat sendiri minta berhenti di tengah jalan."""
         refusal = self.flow.end_refusal(candidate_requested_stop, self._user_turns())

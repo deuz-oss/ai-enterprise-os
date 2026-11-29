@@ -45,6 +45,8 @@ interface Template {
   job_order_id: string | null;
   title: string;
   objective: string | null;
+  /** Info posisi yang boleh dijawab pewawancara AI saat kandidat bertanya. */
+  candidate_info?: string | null;
   mode: string;
   status: "draft" | "aktif" | "arsip";
   questions: Question[];
@@ -538,6 +540,7 @@ function TemplateForm({
   const locked = usedCount > 0;
   const [title, setTitle] = useState(initial?.title ?? "");
   const [objective, setObjective] = useState(initial?.objective ?? "");
+  const [candidateInfo, setCandidateInfo] = useState(initial?.candidate_info ?? "");
   // Job order terkait = syarat integrasi pipeline di review (Fase 5).
   const [jobOrderId, setJobOrderId] = useState(
     initial ? (initial.job_order_id ?? "") : (defaultJobOrderId ?? "")
@@ -553,6 +556,7 @@ function TemplateForm({
     onSubmit({
       title,
       objective: objective || null,
+      candidate_info: candidateInfo.trim() || null,
       job_order_id: jobOrderId || null,
       mode,
       // Template terkunci: kirim pertanyaan apa adanya (urutan & isi tidak
@@ -810,6 +814,27 @@ function TemplateForm({
         )}
       </div>
 
+      {isVoice && (
+        <div>
+          <label htmlFor="candidate_info" className="text-xs font-medium text-[var(--text)]">
+            Info posisi untuk sesi tanya-jawab kandidat
+          </label>
+          <p className="text-[11px] text-[var(--text-muted)]">
+            Di akhir interview kandidat boleh bertanya. Pewawancara AI hanya menjawab dari info ini
+            (mis. lokasi, sistem kerja, kisaran gaji, tahapan seleksi); di luar itu ia menyampaikan
+            bahwa tim rekrutmen akan menjawab. Kosongkan bila tidak ada info yang boleh dibagikan.
+          </p>
+          <textarea
+            id="candidate_info"
+            value={candidateInfo}
+            onChange={(e) => setCandidateInfo(e.target.value)}
+            maxLength={4000}
+            rows={3}
+            placeholder="Contoh: Penempatan di kantor Jakarta Selatan, hybrid 3 hari WFO. Kisaran gaji Rp6–8 juta. Tahap berikutnya: interview dengan user."
+            className="input mt-1 w-full"
+          />
+        </div>
+      )}
       {isVoice && <GuidelinesEditor value={guidelines} onChange={setGuidelines} />}
 
       {error && <p className="text-sm text-red-600 dark:text-red-400">{error.message}</p>}

@@ -32,6 +32,11 @@ MARKER_PREFIX = "## "
 ROLE_DISOWNED = "user_disowned"
 DISOWNED_SPEAKER = "Kandidat (bukan suara kandidat)"
 
+# Penanda bagian tanya-jawab kandidat di transkrip. Backend tidak
+# mengaitkan ucapan sesudahnya ke pertanyaan mana pun dan prompt penilaian
+# menyebutnya persis (tidak dinilai, tidak dikutip sebagai bukti).
+QA_MARKER = f"{MARKER_PREFIX}Sesi tanya jawab kandidat"
+
 # Penutup baku, diucapkan SETELAH tool end_interview (pola EndCallTool
 # LiveKit: balasan tool diputar dulu, baru sesi dimatikan). Uji dengan model
 # sungguhan (2026-09-25): kalau penutup diserahkan ke LLM sebelum tool, LLM
@@ -62,6 +67,11 @@ class InterviewFlow:
     markers: dict[int, str] = field(default_factory=dict)
     # giliran kandidat saat pertanyaan/susulan terakhir diajukan
     _asked_at_turn: int = -1
+    # Sesi tanya-jawab kandidat (setelah pertanyaan terakhir dijawab):
+    # dibuka lewat next_question, dan interview baru boleh ditutup setelah
+    # kandidat menanggapi tawaran bertanya.
+    qa_opened: bool = False
+    _qa_at_turn: int = -1
 
     def __post_init__(self) -> None:
         self.questions = sorted(self.questions, key=lambda q: q.get("order", 1))
@@ -97,9 +107,25 @@ class InterviewFlow:
             return refusal
         if self.remaining <= 0:
             self.index = self.total  # tidak ada pertanyaan aktif lagi
+            if self.total == 0:
+                return "Semua pertanyaan sudah diajukan (tanpa pertanyaan). Panggil end_interview."
+            if not self.qa_opened:
+                self.qa_opened = True
+                self._qa_at_turn = user_turns
+                self.markers[history_len] = QA_MARKER
+                return (
+                    "Semua pertanyaan sudah diajukan. Sekarang buka sesi tanya jawab: "
+                    "ucapkan terima kasih singkat atas jawabannya, lalu tanyakan apakah "
+                    "kandidat punya pertanyaan tentang posisi atau perusahaan. Jawab setiap "
+                    "pertanyaan HANYA dari INFO POSISI UNTUK KANDIDAT dan pedoman percakapan; "
+                    "di luar itu pakai jawaban baku bahwa tim rekrutmen akan menjawabnya. "
+                    "Jangan menilai atau mengomentari pertanyaannya. Setelah kandidat tidak "
+                    "punya pertanyaan lagi, panggil end_interview -- JANGAN mengucapkan "
+                    "penutup sendiri, penutup diberikan oleh tool itu."
+                )
             return (
-                "Semua pertanyaan sudah diajukan. Langsung panggil end_interview -- JANGAN "
-                "mengucapkan penutup sendiri, penutup diberikan oleh tool itu."
+                "Semua pertanyaan sudah diajukan dan sesi tanya jawab sedang berjalan. "
+                "Jawab pertanyaan kandidat; bila tidak ada lagi, panggil end_interview."
             )
         self.index += 1
         self._asked_at_turn = user_turns
@@ -122,7 +148,7 @@ class InterviewFlow:
             f"Sapa kandidat{who} dengan hangat, terima kasih sudah bergabung, lalu "
             f'perkenalkan diri singkat: "saya {self.interviewer_name}, pewawancara AI yang '
             f'akan memandu interview Anda{role}". Sampaikan bahwa ada {self.total} '
-            "pertanyaan"
+            "pertanyaan dan di akhir kandidat boleh bertanya tentang posisinya"
         )
         if self.total == 0:
             return f"{greeting}, lalu panggil end_interview."
@@ -203,6 +229,18 @@ class InterviewFlow:
         if refusal:
             return refusal
         if self.remaining <= 0:
+            if self.total == 0:
+                return None
+            if not self.qa_opened:
+                return (
+                    "Belum bisa ditutup: tawarkan dulu kesempatan bertanya kepada kandidat "
+                    "dengan memanggil next_question."
+                )
+            if user_turns <= self._qa_at_turn:
+                return (
+                    "Kandidat belum menanggapi tawaran bertanya. Tanyakan apakah ada "
+                    "pertanyaan, lalu TUNGGU jawabannya."
+                )
             return None
         return (
             f"Belum bisa ditutup: masih ada {self.remaining} pertanyaan yang belum diajukan. "
@@ -245,6 +283,7 @@ def build_instructions(context: dict) -> str:
     name = (context.get("interviewer_name") or "").strip() or "Sari"
     first = (context.get("candidate_first_name") or "").strip()
     position = (context.get("position") or "").strip()
+    candidate_info = (context.get("candidate_info") or "").strip()
     total = len(context.get("questions") or [])
     guidelines = context.get("guidelines") or []
     locked = [g for g in guidelines if g.get("locked")]
@@ -273,8 +312,9 @@ def build_instructions(context: dict) -> str:
         "panggil `request_follow_up` dan ikuti balasannya. Kalau sudah cukup, panggil "
         "`next_question`.",
         "3. Pertanyaan susulan HANYA boleh setelah `request_follow_up` mengizinkan.",
-        "4. Kalau `next_question` menyatakan semua pertanyaan selesai, langsung panggil "
-        "`end_interview` lalu ucapkan penutup yang diberikan tool itu.",
+        "4. Kalau `next_question` menyatakan semua pertanyaan selesai, buka sesi tanya "
+        "jawab kandidat sesuai balasannya. Setelah kandidat tidak punya pertanyaan lagi, "
+        "panggil `end_interview` lalu ucapkan penutup yang diberikan tool itu.",
         "Jangan menilai jawaban secara lisan (jangan memuji berlebihan, jangan memberi "
         "skor); tanggapan netral singkat seperti 'baik, terima kasih' boleh. Jangan "
         "mengarang informasi tentang posisi/perusahaan di luar yang diberikan.",
@@ -295,6 +335,13 @@ def build_instructions(context: dict) -> str:
         ]
     if defaults:
         parts += ["JAWABAN BAKU DEFAULT:", _guideline_lines(defaults)]
+    if candidate_info:
+        parts += [
+            "INFO POSISI UNTUK KANDIDAT (boleh disampaikan bila kandidat bertanya; untuk "
+            "topik yang sama, info ini mengalahkan jawaban baku default tapi TIDAK boleh "
+            "melanggar aturan terkunci; jangan menambah apa pun di luar info ini):",
+            candidate_info,
+        ]
     parts += [
         "Kalau kandidat ingin berhenti: panggil `end_interview` dengan "
         "candidate_requested_stop=true, lalu ikuti balasan tool itu.",

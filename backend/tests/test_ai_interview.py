@@ -562,6 +562,42 @@ def test_interviewer_persona_name_reaches_session_and_agent(client, monkeypatch)
     assert client.get(f"/api/v1/ai-interview/session/{token}").json()["interviewer_name"] == "Sari"
 
 
+def test_candidate_info_reaches_agent_and_qa_answers_are_not_evidence(client, monkeypatch):
+    """Sesi tanya-jawab kandidat: info posisi dari template dikirim ke agen;
+    ucapan setelah penanda tanya-jawab tidak dikaitkan ke pertanyaan mana pun."""
+    from app.modules.ai_interview.service import locate_in_transcript
+
+    admin = _auth_header(client)
+    template = _create_active_template(
+        client, admin, mode="realtime_voice", candidate_info="Gaji Rp6-8 juta, hybrid."
+    )
+    assert template["candidate_info"] == "Gaji Rp6-8 juta, hybrid."
+    dup = client.post(f"/api/v1/ai-interview/templates/{template['id']}/duplicate", headers=admin)
+    assert dup.json()["candidate_info"] == "Gaji Rp6-8 juta, hybrid."
+    cand = _create_candidate(client, admin, name="Dewi", email="dewi@example.com")
+    token = _invite(client, admin, template["id"], cand)["invite_token"]
+    ctx = client.get(
+        f"/api/v1/ai-interview/session/{token}/voice/context",
+        headers=_agent_headers(monkeypatch, token),
+    ).json()
+    assert ctx["candidate_info"] == "Gaji Rp6-8 juta, hybrid."
+    # Info posisi bukan untuk halaman kandidat sebelum interview.
+    assert "candidate_info" not in client.get(f"/api/v1/ai-interview/session/{token}").json()
+
+    transcript = "\n".join(
+        [
+            "## Pertanyaan 1: Ceritakan pengalaman Anda.",
+            "Kandidat: saya mengelola tim gudang",
+            "## Sesi tanya jawab kandidat",
+            "Kandidat: berapa kisaran gaji untuk tim gudang",
+        ]
+    )
+    ref = locate_in_transcript(
+        "berapa kisaran gaji", transcript, [None, 1.0, None, 9.0], [{"id": "q1", "order": 1}]
+    )
+    assert ref["question_id"] is None and ref["start"] == 9.0
+
+
 def test_voice_complete_scores_transcript_and_reaches_review_gate(client, monkeypatch):
     import app.core.llm as llm_module
 

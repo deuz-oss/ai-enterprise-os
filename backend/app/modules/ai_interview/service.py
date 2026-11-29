@@ -102,6 +102,8 @@ _SCORE_SYSTEM_PROMPT = (
     "disebut kandidat sendiri (agama, suku, status pernikahan, kehamilan, usia, "
     "kesehatan, pandangan politik) WAJIB diabaikan: jangan dikutip, jangan "
     "mempengaruhi skor. Baris berawalan '## ' hanyalah penanda pertanyaan. "
+    "Ucapan setelah penanda '## Sesi tanya jawab kandidat' adalah pertanyaan "
+    "kandidat tentang posisi -- jangan dinilai dan jangan dijadikan kutipan bukti. "
     "Baris berawalan 'Kandidat (bukan suara kandidat):' adalah suara lain yang "
     "tertangkap mikrofon dan ditandai kandidat sendiri -- abaikan sepenuhnya. "
     "Beri juga narasi ringkas 2-3 kalimat Bahasa Indonesia. "
@@ -672,6 +674,7 @@ def create_template(db: Session, payload: AIInterviewTemplateCreate, user) -> AI
         job_order_id=payload.job_order_id,
         title=payload.title,
         objective=payload.objective,
+        candidate_info=payload.candidate_info,
         mode=payload.mode,
         questions_json=json.dumps([q.model_dump() for q in payload.questions], ensure_ascii=False),
         criteria_json=json.dumps([c.model_dump() for c in payload.criteria], ensure_ascii=False),
@@ -804,6 +807,7 @@ def duplicate_template(db: Session, template_id: str, user) -> AIInterviewTempla
         job_order_id=source.job_order_id,
         title=f"{source.title} (salinan)"[:255],
         objective=source.objective,
+        candidate_info=source.candidate_info,
         mode=source.mode,
         questions_json=source.questions_json,
         criteria_json=source.criteria_json,
@@ -1242,6 +1246,11 @@ def locate_in_transcript(
             number = stripped[len("## Pertanyaan ") :].split(":", 1)[0].strip()
             idx = int(number) - 1 if number.isdigit() else -1
             current_qid = ordered_ids[idx] if 0 <= idx < len(ordered_ids) else None
+            continue
+        if stripped.startswith("## "):
+            # Penanda lain (mis. "## Sesi tanya jawab kandidat"): ucapan
+            # sesudahnya bukan jawaban pertanyaan mana pun.
+            current_qid = None
             continue
         if not stripped.startswith(_CANDIDATE_PREFIX):
             continue
@@ -1929,6 +1938,7 @@ def get_voice_context(db: Session, token: str) -> VoiceContextOut:
             interviewer_name=interviewer_name(db),
             candidate_first_name=_candidate_first_name(db, response),
             position=_position_title(db, response, template),
+            candidate_info=(template.candidate_info or "").strip() or None,
             questions=questions,
             criteria=criteria,
             guidelines=conversation_guidelines(template),

@@ -10,6 +10,7 @@ from interview_flow import (  # noqa: E402
     CLOSING_LINE,
     DISOWNED_SPEAKER,
     MARKER_PREFIX,
+    QA_MARKER,
     ROLE_DISOWNED,
     InterviewFlow,
     TurnClock,
@@ -38,12 +39,13 @@ def test_questions_asked_in_order_one_at_a_time():
     second = flow.next_question(history_len=5, user_turns=1)
     assert "pertanyaan 2 dari 2" in second and "prioritas" in second
     done = flow.next_question(history_len=9, user_turns=2)
-    assert "Semua pertanyaan sudah diajukan" in done
+    assert "Semua pertanyaan sudah diajukan" in done and "sesi tanya jawab" in done
     assert flow.current is None and flow.remaining == 0
     # Penanda dicatat di posisi riwayat saat pertanyaan diambil.
     assert flow.markers == {
         1: f"{MARKER_PREFIX}Pertanyaan 1: Ceritakan pengalaman menangani komplain.",
         5: f"{MARKER_PREFIX}Pertanyaan 2: Bagaimana Anda mengatur prioritas?",
+        9: QA_MARKER,
     }
 
 
@@ -65,7 +67,34 @@ def test_last_question_must_be_answered_before_end():
     flow.next_question(0, user_turns=0)
     flow.next_question(3, user_turns=1)  # pertanyaan 2 diajukan, remaining 0
     assert "belum menjawab pertanyaan 2" in flow.end_refusal(False, user_turns=1)
-    assert flow.end_refusal(False, user_turns=2) is None
+    # Jawaban sudah ada, tapi kandidat belum ditawari bertanya.
+    assert "tawarkan dulu kesempatan bertanya" in flow.end_refusal(False, user_turns=2)
+
+
+def test_candidate_qa_session_before_closing():
+    """Seperti video referensi: setelah pertanyaan terakhir, kandidat boleh
+    bertanya tentang posisi (mis. kisaran gaji) sebelum interview ditutup."""
+    flow = InterviewFlow(questions=list(QUESTIONS))
+    flow.next_question(0, user_turns=0)
+    flow.next_question(3, user_turns=1)
+    opened = flow.next_question(6, user_turns=2)
+    assert flow.qa_opened and "INFO POSISI UNTUK KANDIDAT" in opened
+    assert flow.markers[6] == QA_MARKER
+    # Belum ditanggapi kandidat -> belum boleh ditutup.
+    assert "belum menanggapi tawaran bertanya" in flow.end_refusal(False, user_turns=2)
+    again = flow.next_question(8, user_turns=3)
+    assert "sedang berjalan" in again and list(flow.markers).count(8) == 0
+    assert flow.end_refusal(False, user_turns=3) is None
+    # Kandidat minta berhenti tetap selalu boleh; template tanpa pertanyaan langsung tutup.
+    assert flow.end_refusal(True, user_turns=2) is None
+    assert InterviewFlow(questions=[]).end_refusal(False, user_turns=0) is None
+
+
+def test_instructions_include_candidate_info_only_when_given():
+    base = {"title": "Interview CS", "questions": []}
+    assert "INFO POSISI UNTUK KANDIDAT" not in build_instructions(base)
+    text = build_instructions({**base, "candidate_info": "Gaji Rp6-8 juta, kantor Jakarta."})
+    assert "INFO POSISI UNTUK KANDIDAT" in text and "Gaji Rp6-8 juta" in text
 
 
 def test_opening_embeds_first_question():
@@ -135,7 +164,8 @@ def test_end_refused_until_all_questions_asked_unless_candidate_stops():
     assert refusal and "masih ada 1 pertanyaan" in refusal
     assert flow.end_refusal(True, user_turns=1) is None
     flow.next_question(3, user_turns=1)
-    assert flow.end_refusal(False, user_turns=2) is None
+    flow.next_question(6, user_turns=2)  # sesi tanya jawab dibuka
+    assert flow.end_refusal(False, user_turns=3) is None
 
 
 def test_closing_is_canned_unless_candidate_stopped():

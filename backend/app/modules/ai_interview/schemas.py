@@ -176,6 +176,7 @@ class AIInterviewTemplateCreate(BaseModel):
     job_order_id: UUID | None = None
     title: str
     objective: str | None = None
+    candidate_info: str | None = Field(default=None, max_length=4000)
     mode: AIInterviewMode = AIInterviewMode.async_text
     questions: list[InterviewQuestionIn] = []
     criteria: list[InterviewCriterionIn] = []
@@ -186,6 +187,7 @@ class AIInterviewTemplateUpdate(BaseModel):
     job_order_id: UUID | None = None
     title: str | None = None
     objective: str | None = None
+    candidate_info: str | None = Field(default=None, max_length=4000)
     mode: AIInterviewMode | None = None
     status: AIInterviewTemplateStatus | None = None
     questions: list[InterviewQuestionIn] | None = None
@@ -200,6 +202,7 @@ class AIInterviewTemplateOut(BaseModel):
     job_order_id: UUID | None
     title: str
     objective: str | None
+    candidate_info: str | None = None
     mode: AIInterviewMode
     status: AIInterviewTemplateStatus
     questions: list[InterviewQuestionBase]
@@ -398,6 +401,8 @@ class VoiceContextOut(BaseModel):
     interviewer_name: str = "Sari"
     candidate_first_name: str = ""
     position: str | None = None
+    # Sesi tanya-jawab kandidat: satu-satunya info posisi yang boleh dijawab.
+    candidate_info: str | None = None
     questions: list[VoiceContextQuestionOut]
     criteria: list[InterviewCriterionBase]
     # Fase 4: aturan bawaan (terkunci & default) lalu pedoman template.

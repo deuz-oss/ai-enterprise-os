@@ -51,6 +51,10 @@ class AIInterviewTemplate(TenantMixin, Base):
     )
     title: Mapped[str] = mapped_column(String(255))
     objective: Mapped[str | None] = mapped_column(Text)
+    # Info posisi yang BOLEH disampaikan pewawancara AI saat sesi tanya-jawab
+    # kandidat di akhir interview suara (lokasi, sistem kerja, kisaran gaji,
+    # tahapan seleksi). Di luar info ini agen memakai jawaban baku.
+    candidate_info: Mapped[str | None] = mapped_column(Text)
     mode: Mapped[AIInterviewMode] = mapped_column(
         Enum(AIInterviewMode, native_enum=False, length=20), default=AIInterviewMode.async_text
     )
