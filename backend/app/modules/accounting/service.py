@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 from app.core import errors
 from app.core.database import parse_uuid
 from app.core.money import ZERO, to_decimal
-from app.core.pagination import paginate
+from app.core.pagination import paginate, search_filter
 from app.modules.accounting.coa_template import DEFAULT_COA
 from app.modules.accounting.models import (
     Account,
@@ -342,11 +342,16 @@ def list_entries_page(
     month: int | None = None,
     status=None,
     event_code: str | None = None,
+    q: str | None = None,
     *,
     limit: int,
     offset: int = 0,
 ) -> tuple[list[JournalEntry], int]:
-    entries, total = paginate(db, _entries_stmt(year, month, status, event_code), limit, offset)
+    stmt = _entries_stmt(year, month, status, event_code)
+    cond = search_filter(q, JournalEntry.description, JournalEntry.reference)
+    if cond is not None:
+        stmt = stmt.where(cond)
+    entries, total = paginate(db, stmt, limit, offset)
     _attach_reversal_info(db, entries)
     return entries, total
 

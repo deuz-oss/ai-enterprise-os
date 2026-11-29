@@ -13,10 +13,37 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import Query, Response
-from sqlalchemy import Select, func, select
+from sqlalchemy import Select, func, or_, select
 from sqlalchemy.orm import Session
 
 MAX_PAGE_LIMIT = 1000
+
+
+SEARCH_MAX_LEN = 100
+
+
+def like_pattern(q: str) -> str:
+    """Pola `ILIKE '%q%'` dengan `%`, `_` dan `\\` di-escape (pakai
+    `escape="\\"`), supaya pencarian "50%" tidak mencocokkan semua baris."""
+    escaped = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
+
+
+def search_term(q: str | None) -> str | None:
+    """`q` yang sudah dirapikan; `None` bila kosong/spasi saja."""
+    if q is None:
+        return None
+    q = q.strip()
+    return q or None
+
+
+def search_filter(q: str | None, *columns: Any) -> Any:
+    """`col1 ILIKE pola OR col2 ILIKE pola ...`, atau `None` bila `q` kosong."""
+    term = search_term(q)
+    if term is None:
+        return None
+    pattern = like_pattern(term)
+    return or_(*(col.ilike(pattern, escape="\\") for col in columns))
 
 
 class PageParams:

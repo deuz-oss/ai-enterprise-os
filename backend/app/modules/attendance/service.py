@@ -12,7 +12,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.database import parse_uuid
-from app.core.pagination import paginate
+from app.core.pagination import paginate, search_filter
 from app.modules import audit
 from app.modules.attendance.models import (
     AttendanceRecord,
@@ -163,14 +163,15 @@ def list_records_page(
     year: int,
     month: int,
     employee_id: str | None = None,
+    q: str | None = None,
     *,
     limit: int,
     offset: int = 0,
 ) -> tuple[list[AttendanceRecord], int]:
-    return paginate(db, _records_stmt(year, month, employee_id), limit, offset)
+    return paginate(db, _records_stmt(year, month, employee_id, q), limit, offset)
 
 
-def _records_stmt(year: int, month: int, employee_id: str | None):
+def _records_stmt(year: int, month: int, employee_id: str | None, q: str | None = None):
     from app.modules.hrd.models import Employee
 
     start, end = _month_bounds(year, month)
@@ -183,6 +184,9 @@ def _records_stmt(year: int, month: int, employee_id: str | None):
     )
     if employee_id is not None:
         stmt = stmt.where(AttendanceRecord.employee_id == parse_uuid(employee_id))
+    cond = search_filter(q, Employee.full_name, Employee.employee_no)
+    if cond is not None:
+        stmt = stmt.where(cond)
     return stmt
 
 

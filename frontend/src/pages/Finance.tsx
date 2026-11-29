@@ -20,6 +20,7 @@ import {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, downloadFile, formatDate, formatRupiah } from "../api/client";
 import { useClientOptions } from "../api/lookups";
+import { searchParam, useDebounced } from "../lib/useDebounced";
 
 interface InvoiceRow {
   id: string;
@@ -150,6 +151,21 @@ export default function Finance() {
   });
   const invoices = invoicesQuery.data?.data;
   const invoicesTotal = invoicesQuery.data?.total;
+  // Pencarian invoice di server (nomor invoice/faktur, nama klien). KPI dan
+  // hitungan tab tetap dari `invoices` (semua), hanya tabel yang menyempit.
+  const [invoiceSearch, setInvoiceSearch] = useState("");
+  const invoiceQ = searchParam(useDebounced(invoiceSearch, 300));
+  const searchedQuery = useQuery({
+    queryKey: ["invoices", clientFilter, invoiceQ],
+    enabled: !!invoiceQ,
+    queryFn: () => {
+      const params = new URLSearchParams(invoiceQ);
+      if (clientFilter) params.set("client_id", clientFilter);
+      return api.getPaged<InvoiceRow>(`/finance/invoices?${params.toString()}`);
+    },
+  });
+  const tableInvoices = invoiceQ ? searchedQuery.data?.data : invoices;
+  const tableTotal = invoiceQ ? searchedQuery.data?.total : invoicesTotal;
   const { data: aging } = useQuery({
     queryKey: ["aging"],
     queryFn: () => api.get<AgingRow[]>("/finance/invoices/aging"),
@@ -162,12 +178,12 @@ export default function Finance() {
   const filteredInvoices = useMemo(() => {
     // Tanggal LOKAL (sv-SE = YYYY-MM-DD); toISOString memakai UTC.
     const today = new Date().toLocaleDateString("sv-SE");
-    return (invoices ?? []).filter(
+    return (tableInvoices ?? []).filter(
       (i) =>
         (statusTab === "semua" || i.status === statusTab) &&
         (!urlOverdue || (i.status === "terkirim" && !!i.due_date && i.due_date < today))
     );
-  }, [invoices, statusTab, urlOverdue]);
+  }, [tableInvoices, statusTab, urlOverdue]);
   // ---------- Tabel invoice (DataTable) ----------
   const clientName = (id: string) => clients?.find((c) => c.id === id)?.name ?? "-";
   const sumOf = (key: "payroll_total" | "ppn_amount" | "total_due") =>
@@ -685,24 +701,35 @@ export default function Finance() {
 
       <div className="flex flex-wrap items-center justify-between gap-2">
         <PillTabs tabs={statusTabs} value={statusTab} onChange={setStatusTab} />
-        <select value={clientFilter} onChange={(e) => setClientFilter(e.target.value)} className="input w-auto" aria-label="Filter klien">
-          <option value="">Semua klien</option>
-          {(clients ?? []).map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.name}
-            </option>
-          ))}
-        </select>
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            type="search"
+            value={invoiceSearch}
+            onChange={(e) => setInvoiceSearch(e.target.value)}
+            placeholder="Cari no. invoice, faktur, klien…"
+            aria-label="Cari invoice"
+            maxLength={100}
+            className="input w-full sm:w-64"
+          />
+          <select value={clientFilter} onChange={(e) => setClientFilter(e.target.value)} className="input w-auto" aria-label="Filter klien">
+            <option value="">Semua klien</option>
+            {(clients ?? []).map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+        </div>
       </div>
 
-      <TruncatedNotice shown={invoices?.length} total={invoicesTotal} noun="invoice" />
+      <TruncatedNotice shown={tableInvoices?.length} total={tableTotal} noun="invoice" />
       <DataTable
         label="Daftar invoice"
         exportName="invoice"
         rows={filteredInvoices}
         columns={invoiceColumns}
         rowKey={(i) => i.id}
-        query={invoicesQuery}
+        query={invoiceQ ? searchedQuery : invoicesQuery}
         defaultSort={{ key: "invoice_no", dir: "desc" }}
         renderExpanded={(i) =>
           fakturOpenId === i.id || reconOpenId === i.id ? (

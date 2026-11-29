@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, Query, Response, UploadFile, status
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.pagination import PageParams, set_total
+from app.core.pagination import SEARCH_MAX_LEN, PageParams, set_total
 from app.core.permissions import PRESALES_ROLES
 from app.core.security import get_current_user, require_roles
 from app.modules.clients.schemas import ClientOut
@@ -186,11 +186,12 @@ def list_quotations(
     response: Response,
     lead_id: str | None = None,
     status: QuotationStatus | None = None,
+    q: str | None = Query(None, max_length=SEARCH_MAX_LEN, description="Nama perusahaan lead"),
     page: PageParams = Depends(),
     db: Session = Depends(get_db),
 ):
     rows, total = service.list_quotations_page(
-        db, lead_id=lead_id, status=status, limit=page.limit, offset=page.offset
+        db, lead_id=lead_id, status=status, q=q, limit=page.limit, offset=page.offset
     )
     set_total(response, total)
     return rows
@@ -326,11 +327,12 @@ def list_agreements(
     response: Response,
     lead_id: str | None = None,
     status: AgreementStatus | None = None,
+    q: str | None = Query(None, max_length=SEARCH_MAX_LEN, description="Nama perusahaan lead"),
     page: PageParams = Depends(),
     db: Session = Depends(get_db),
 ):
     rows, total = service.list_agreements_page(
-        db, lead_id=lead_id, status=status, limit=page.limit, offset=page.offset
+        db, lead_id=lead_id, status=status, q=q, limit=page.limit, offset=page.offset
     )
     set_total(response, total)
     return rows

@@ -17,6 +17,7 @@ import {
 } from "../components/ui";
 import AccountingAi from "./AccountingAi";
 import { useTabParam } from "../lib/tabParam";
+import { searchParam, useDebounced } from "../lib/useDebounced";
 
 interface AccountRow {
   id: string;
@@ -639,13 +640,18 @@ function JournalList({
   // Audit 2026-11-11 Phase 3: jurnal setahun bisa ribuan entri; dipaginasi
   // di server (terbaru dulu), jadi kolom tidak bisa diurutkan per halaman.
   const [offset, setOffset] = useState(0);
-  useEffect(() => setOffset(0), [year, filter]);
+  // Pencarian di server: halaman jurnal hanya memuat 50 entri, jadi
+  // menyaring di browser akan melewatkan entri di halaman lain.
+  const [search, setSearch] = useState("");
+  const q = searchParam(useDebounced(search, 300));
+  useEffect(() => setOffset(0), [year, filter, q]);
   const entriesQuery = useQuery({
-    queryKey: ["journal", year, filter, offset],
+    queryKey: ["journal", year, filter, q, offset],
     queryFn: () =>
       api.getPaged<JournalEntryRow>(
         `/accounting/journal?year=${year}&limit=${JOURNAL_PAGE_SIZE}&offset=${offset}` +
-          (filter ? `&event_code=${filter}` : "")
+          (filter ? `&event_code=${filter}` : "") +
+          (q ? `&${q}` : "")
       ),
     placeholderData: keepPreviousData,
   });
@@ -748,19 +754,30 @@ function JournalList({
         <h2 id="journal-list-title" className="font-semibold" style={{ color: "var(--text)" }}>
           Daftar Jurnal {year}
         </h2>
-        <select
-          value={filter}
-          onChange={(e) => setFilter(e.target.value)}
-          className="input w-auto text-xs"
-          aria-label="Filter sumber jurnal"
-        >
-          <option value="">Semua sumber</option>
-          <option value="invoice_issued">invoice_issued</option>
-          <option value="invoice_paid">invoice_paid</option>
-          <option value="payroll_finalized_internal">payroll_finalized_internal</option>
-          <option value="payroll_finalized_proyek">payroll_finalized_proyek</option>
-          <option value="pr_executed">pr_executed</option>
-        </select>
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Cari keterangan atau referensi…"
+            aria-label="Cari jurnal"
+            maxLength={100}
+            className="input w-full text-xs sm:w-64"
+          />
+          <select
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+            className="input w-auto text-xs"
+            aria-label="Filter sumber jurnal"
+          >
+            <option value="">Semua sumber</option>
+            <option value="invoice_issued">invoice_issued</option>
+            <option value="invoice_paid">invoice_paid</option>
+            <option value="payroll_finalized_internal">payroll_finalized_internal</option>
+            <option value="payroll_finalized_proyek">payroll_finalized_proyek</option>
+            <option value="pr_executed">pr_executed</option>
+          </select>
+        </div>
       </div>
       <DataTable
         label={`Daftar jurnal ${year}`}
@@ -768,7 +785,13 @@ function JournalList({
         columns={columns}
         rowKey={(e) => e.id}
         query={entriesQuery}
-        emptyTitle={filter ? "Tidak ada jurnal dari sumber ini." : "Belum ada jurnal."}
+        emptyTitle={
+          q
+            ? "Tidak ada jurnal yang cocok dengan pencarian."
+            : filter
+              ? "Tidak ada jurnal dari sumber ini."
+              : "Belum ada jurnal."
+        }
       />
       <Pagination
         offset={offset}

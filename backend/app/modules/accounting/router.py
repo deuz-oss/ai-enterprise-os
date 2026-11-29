@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, File, Query, Response, UploadFile, statu
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.pagination import PageParams, set_total
+from app.core.pagination import SEARCH_MAX_LEN, PageParams, set_total
 from app.core.permissions import ACCOUNTING_ROLES
 from app.core.security import get_current_user, require_roles
 from app.modules.accounting import service
@@ -86,15 +86,18 @@ def list_entries(
     month: int | None = Query(None, ge=1, le=12),
     status_filter: JournalEntryStatus | None = Query(None, alias="status"),
     event_code: str | None = Query(None),
+    q: str | None = Query(None, max_length=SEARCH_MAX_LEN),
     page: PageParams = Depends(),
     db: Session = Depends(get_db),
 ):
+    """`q`: cari di keterangan atau referensi jurnal."""
     rows, total = service.list_entries_page(
         db,
         year=year,
         month=month,
         status=status_filter,
         event_code=event_code,
+        q=q,
         limit=page.limit,
         offset=page.offset,
     )

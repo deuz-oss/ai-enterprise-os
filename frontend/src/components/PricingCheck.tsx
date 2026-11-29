@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { CheckCircle2 } from "lucide-react";
 import { api, formatRupiah } from "../api/client";
 import { QueryState } from "./ui";
+import { useDebounced } from "../lib/useDebounced";
 
 /** Respons `/quotations/pricing-check` (backend presales/pricing.py). */
 export interface PricingCheck {
@@ -31,16 +32,6 @@ const SEVERITY: Record<PricingCheck["findings"][number]["severity"], { label: st
 };
 
 const pct = (v: number) => `${(v * 100).toLocaleString("id-ID", { maximumFractionDigits: 1 })}%`;
-
-/** Nilai yang baru stabil setelah `ms` tanpa perubahan (hindari request per ketukan). */
-function useDebounced<T>(value: T, ms: number): T {
-  const [v, setV] = useState(value);
-  useEffect(() => {
-    const t = window.setTimeout(() => setV(value), ms);
-    return () => window.clearTimeout(t);
-  }, [value, ms]);
-  return v;
-}
 
 /**
  * Pengaman margin quotation (AI opportunity #7). Biaya = gaji + tunjangan +

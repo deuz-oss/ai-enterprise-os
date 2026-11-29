@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from app.core import storage
 from app.core.database import assert_not_referenced, parse_uuid
 from app.core.llm import ai_configured, chat_completion, embed_texts, vision_completion
-from app.core.pagination import paginate
+from app.core.pagination import paginate, search_filter
 from app.modules import audit
 from app.modules.blacklist import matching as blacklist_matching
 from app.modules.clients.models import Client
@@ -737,15 +737,19 @@ def list_placements_page(
     job_order_id: str | None = None,
     status: PlacementStatus | None = None,
     candidate_id: str | None = None,
+    q: str | None = None,
     *,
     limit: int,
     offset: int = 0,
 ) -> tuple[list[Placement], int]:
-    return paginate(db, _placements_stmt(job_order_id, status, candidate_id), limit, offset)
+    return paginate(db, _placements_stmt(job_order_id, status, candidate_id, q), limit, offset)
 
 
 def _placements_stmt(
-    job_order_id: str | None, status: PlacementStatus | None, candidate_id: str | None
+    job_order_id: str | None,
+    status: PlacementStatus | None,
+    candidate_id: str | None,
+    q: str | None = None,
 ):
     stmt = select(Placement).order_by(Placement.created_at.desc())
     if job_order_id:
@@ -754,6 +758,13 @@ def _placements_stmt(
         stmt = stmt.where(Placement.status == status)
     if candidate_id:
         stmt = stmt.where(Placement.candidate_id == parse_uuid(candidate_id))
+    cond = search_filter(q, Candidate.full_name, JobOrder.title)
+    if cond is not None:
+        stmt = (
+            stmt.join(Candidate, Placement.candidate_id == Candidate.id)
+            .join(JobOrder, Placement.job_order_id == JobOrder.id)
+            .where(cond)
+        )
     return stmt
 
 
