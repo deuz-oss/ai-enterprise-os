@@ -51,6 +51,11 @@ class InterviewFlow:
     respons -- seluruh interview terlewati tanpa satu pun jawaban kandidat."""
 
     questions: list[dict]
+    # Persona (ruang interview bergaya video call): nama pewawancara AI,
+    # nama depan kandidat, dan posisi -- dipakai di sapaan pembuka.
+    interviewer_name: str = "Sari"
+    candidate_first_name: str = ""
+    position: str = ""
     index: int = -1
     follow_ups_used: dict[str, int] = field(default_factory=dict)
     # posisi item riwayat percakapan -> teks penanda pertanyaan
@@ -111,9 +116,13 @@ class InterviewFlow:
         Uji model sungguhan (2026-09-25): bila pembukaan diserahkan ke LLM
         ("sapa, lalu panggil next_question"), LLM sering langsung mengarang
         pertanyaan sendiri dan tidak pernah memanggil tool."""
+        who = f" {self.candidate_first_name}" if self.candidate_first_name else ""
+        role = f" untuk posisi {self.position}" if self.position else ""
         greeting = (
-            "Sapa kandidat dan perkenalkan diri singkat sebagai pewawancara AI, "
-            f"sampaikan bahwa ada {self.total} pertanyaan"
+            f"Sapa kandidat{who} dengan hangat, terima kasih sudah bergabung, lalu "
+            f'perkenalkan diri singkat: "saya {self.interviewer_name}, pewawancara AI yang '
+            f'akan memandu interview Anda{role}". Sampaikan bahwa ada {self.total} '
+            "pertanyaan"
         )
         if self.total == 0:
             return f"{greeting}, lalu panggil end_interview."
@@ -233,14 +242,26 @@ def _guideline_lines(items: list[dict]) -> str:
 def build_instructions(context: dict) -> str:
     title = context.get("title", "")
     objective = context.get("objective") or ""
+    name = (context.get("interviewer_name") or "").strip() or "Sari"
+    first = (context.get("candidate_first_name") or "").strip()
+    position = (context.get("position") or "").strip()
     total = len(context.get("questions") or [])
     guidelines = context.get("guidelines") or []
     locked = [g for g in guidelines if g.get("locked")]
     custom = [g for g in guidelines if g.get("source") == "template"]
     defaults = [g for g in guidelines if not g.get("locked") and g.get("source") != "template"]
 
+    target = (
+        f'posisi "{position}" (interview "{title}")' if position else f'posisi terkait "{title}"'
+    )
     parts = [
-        f'Anda pewawancara AI untuk posisi terkait "{title}". {objective}'.strip(),
+        f"Nama Anda {name}, pewawancara AI untuk {target}. {objective}".strip(),
+        "Selalu perkenalkan diri sebagai pewawancara AI; jangan pernah mengaku manusia. "
+        + (
+            f"Panggil kandidat dengan nama depannya, {first}, sesekali saja."
+            if first
+            else "Panggil kandidat dengan sapaan sopan."
+        ),
         "",
         f"Interview ini TERSTRUKTUR: ada {total} pertanyaan wajib yang sama untuk semua "
         "kandidat. Bahasa Indonesia, nada profesional tapi hangat. ALUR:",

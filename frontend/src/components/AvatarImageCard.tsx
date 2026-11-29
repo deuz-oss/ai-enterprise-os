@@ -8,12 +8,78 @@ import { AVATAR_ACCEPT_ATTR, validateAvatarFile } from "../lib/avatarImage";
 /** Respons `GET/PUT /ai-interview/settings` (+ endpoint avatar-image). */
 export interface AiInterviewSettings {
   retention_days: number;
+  /** Nama persona pewawancara AI; null = nama bawaan. */
+  interviewer_name?: string | null;
+  default_interviewer_name?: string;
   has_avatar_image: boolean;
   avatar_image_updated_at: string | null;
 }
 
 const SETTINGS_KEY = ["ai-interview-settings"];
 const AVATAR_PATH = "/ai-interview/settings/avatar-image";
+
+/** Nama persona pewawancara AI ("Halo, saya Sari, pewawancara AI ...").
+ * Tampil di ruang interview kandidat dan dipakai agen saat memperkenalkan
+ * diri. Kosongkan untuk kembali ke nama bawaan. */
+function InterviewerNameField({ settings }: { settings: AiInterviewSettings | undefined }) {
+  const qc = useQueryClient();
+  const uid = useId();
+  const fallback = settings?.default_interviewer_name ?? "Sari";
+  const current = settings?.interviewer_name ?? "";
+  const [value, setValue] = useState(current);
+  const [saved, setSaved] = useState(false);
+  useEffect(() => setValue(current), [current]);
+  const save = useMutation({
+    meta: { errorHandled: true },
+    mutationFn: (name: string) =>
+      api.put<AiInterviewSettings>("/ai-interview/settings", { interviewer_name: name }),
+    onSuccess: (data) => {
+      qc.setQueryData(SETTINGS_KEY, data);
+      qc.invalidateQueries({ queryKey: SETTINGS_KEY });
+      setSaved(true);
+    },
+  });
+  const dirty = value.trim() !== current;
+  return (
+    <form
+      className="flex flex-wrap items-end gap-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        setSaved(false);
+        save.mutate(value.trim());
+      }}
+    >
+      <div className="min-w-0 flex-1 sm:max-w-xs">
+        <label htmlFor={`${uid}-name`} className="text-xs font-medium text-[var(--text)]">
+          Nama pewawancara
+        </label>
+        <input
+          id={`${uid}-name`}
+          className="input mt-1 w-full py-1.5 text-sm"
+          maxLength={40}
+          placeholder={fallback}
+          value={value}
+          onChange={(e) => {
+            setValue(e.target.value);
+            setSaved(false);
+          }}
+          aria-describedby={`${uid}-name-help`}
+        />
+      </div>
+      <button className="btn py-1.5 text-xs" disabled={!dirty || save.isPending}>
+        Simpan nama
+      </button>
+      <p id={`${uid}-name-help`} className="w-full text-[11px] text-[var(--text-muted)]">
+        Pewawancara memperkenalkan diri dengan nama ini dan selalu menyebut dirinya pewawancara AI.
+        Kosongkan untuk memakai nama bawaan ({fallback}).
+        {saved && <span className="ml-1 text-[var(--text)]">Tersimpan.</span>}
+        {save.error && (
+          <span className="ml-1 text-red-600 dark:text-red-400">{(save.error as Error).message}</span>
+        )}
+      </p>
+    </form>
+  );
+}
 
 /**
  * Kartu "Foto avatar pewawancara" di pengaturan AI Interview. Foto dipakai
@@ -183,7 +249,7 @@ export function AvatarImageCard({ settings }: { settings: AiInterviewSettings | 
         <UserRound className="mt-0.5 h-4 w-4 shrink-0" style={{ color: "var(--accent)" }} aria-hidden="true" />
         <div className="min-w-0">
           <h2 id={`${uid}-title`} className="text-sm font-medium text-[var(--text)]">
-            Foto avatar pewawancara
+            Persona pewawancara AI
           </h2>
           <p className="text-xs text-[var(--text-muted)]">
             Dipakai sebagai wajah pewawancara AI pada interview suara bila mode avatar diaktifkan di
@@ -192,6 +258,8 @@ export function AvatarImageCard({ settings }: { settings: AiInterviewSettings | 
           </p>
         </div>
       </div>
+
+      <InterviewerNameField settings={settings} />
 
       <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
         {/* Pratinjau */}

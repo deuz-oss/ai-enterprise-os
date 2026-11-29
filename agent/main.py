@@ -163,7 +163,12 @@ class InterviewAgent(Agent):
     def __init__(self, *, token: str, context: dict) -> None:
         super().__init__(instructions=build_instructions(context))
         self._token = token
-        self.flow = InterviewFlow(questions=list(context.get("questions") or []))
+        self.flow = InterviewFlow(
+            questions=list(context.get("questions") or []),
+            interviewer_name=(context.get("interviewer_name") or "").strip() or "Sari",
+            candidate_first_name=(context.get("candidate_first_name") or "").strip(),
+            position=(context.get("position") or "").strip(),
+        )
         self.submitted = False
         # Waktu mulai bicara per item + awal rekaman -> offset per baris
         # transkrip, untuk "dengar bukti" di halaman review.

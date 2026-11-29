@@ -354,6 +354,9 @@ class PublicInterviewSessionOut(BaseModel):
     # Persetujuan kandidat mencakup rekaman video (kamera) -> browser boleh
     # merekam & mengunggah video selama panggilan.
     video_recording: bool = False
+    # Ruang interview: label tile pewawancara & kandidat.
+    interviewer_name: str = "Sari"
+    candidate_name: str = ""
 
 
 class AnswerIn(BaseModel):
@@ -390,6 +393,11 @@ class VoiceContextOut(BaseModel):
 
     title: str
     objective: str | None
+    # Persona: agen memperkenalkan diri dengan nama ini, menyapa kandidat
+    # dengan nama depannya, dan menyebut posisi yang diwawancarai.
+    interviewer_name: str = "Sari"
+    candidate_first_name: str = ""
+    position: str | None = None
     questions: list[VoiceContextQuestionOut]
     criteria: list[InterviewCriterionBase]
     # Fase 4: aturan bawaan (terkunci & default) lalu pedoman template.
@@ -427,6 +435,9 @@ class AIInterviewSettingsOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     retention_days: int
+    # NULL = nama bawaan (`default_interviewer_name`).
+    interviewer_name: str | None = None
+    default_interviewer_name: str = "Sari"
     # Foto avatar pewawancara AI milik tenant. Bytes-nya lewat
     # GET /settings/avatar-image (bukan URL storage) -- object key tidak dibuka.
     has_avatar_image: bool = False
@@ -436,7 +447,9 @@ class AIInterviewSettingsOut(BaseModel):
 class AIInterviewSettingsUpdate(BaseModel):
     # 30 hari minimum supaya proses review sempat selesai; 2 tahun maksimum
     # supaya "disimpan sepanjang diperlukan" (UU PDP) tidak jadi selamanya.
-    retention_days: int = Field(ge=30, le=730)
+    retention_days: int | None = Field(default=None, ge=30, le=730)
+    # Nama persona pewawancara AI; string kosong = kembali ke nama bawaan.
+    interviewer_name: str | None = Field(default=None, max_length=40)
 
 
 class CalibrationOut(BaseModel):

@@ -527,6 +527,41 @@ def test_voice_context_includes_criterion_keys_unlike_public_session(client, mon
     assert "criterion_keys" not in session.json()["questions"][0]
 
 
+def test_interviewer_persona_name_reaches_session_and_agent(client, monkeypatch):
+    """Ruang interview bergaya video call: pewawancara AI punya nama persona
+    (pengaturan tenant), menyapa kandidat dengan nama depannya."""
+    admin = _auth_header(client)
+    template = _create_active_template(client, admin, mode="realtime_voice")
+    cand_id = _create_candidate(client, admin, name="Budi Santoso", email="bs@example.com")
+    token = _invite(client, admin, template["id"], cand_id)["invite_token"]
+
+    session = client.get(f"/api/v1/ai-interview/session/{token}").json()
+    assert session["interviewer_name"] == "Sari" and session["candidate_name"] == "Budi"
+
+    settings = client.get("/api/v1/ai-interview/settings", headers=admin).json()
+    assert settings["interviewer_name"] is None and settings["default_interviewer_name"] == "Sari"
+    updated = client.put(
+        "/api/v1/ai-interview/settings", json={"interviewer_name": "  Raka  "}, headers=admin
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["interviewer_name"] == "Raka"
+    assert updated.json()["retention_days"] == settings["retention_days"]  # tidak tersentuh
+    too_short = client.put(
+        "/api/v1/ai-interview/settings", json={"interviewer_name": "R"}, headers=admin
+    )
+    assert too_short.status_code == 422
+
+    ctx = client.get(
+        f"/api/v1/ai-interview/session/{token}/voice/context",
+        headers=_agent_headers(monkeypatch, token),
+    ).json()
+    assert ctx["interviewer_name"] == "Raka" and ctx["candidate_first_name"] == "Budi"
+
+    # String kosong = kembali ke nama bawaan.
+    client.put("/api/v1/ai-interview/settings", json={"interviewer_name": ""}, headers=admin)
+    assert client.get(f"/api/v1/ai-interview/session/{token}").json()["interviewer_name"] == "Sari"
+
+
 def test_voice_complete_scores_transcript_and_reaches_review_gate(client, monkeypatch):
     import app.core.llm as llm_module
 

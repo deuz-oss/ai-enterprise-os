@@ -78,6 +78,35 @@ def test_opening_embeds_first_question():
     assert "end_interview" in empty.opening_instruction(0)
 
 
+def test_opening_introduces_persona_candidate_and_position():
+    flow = InterviewFlow(
+        questions=list(QUESTIONS),
+        interviewer_name="Raka",
+        candidate_first_name="Budi",
+        position="Customer Service",
+    )
+    text = flow.opening_instruction(history_len=0)
+    assert "Sapa kandidat Budi" in text
+    assert "saya Raka, pewawancara AI" in text and "untuk posisi Customer Service" in text
+    # Tanpa data persona: tetap memperkenalkan diri sebagai pewawancara AI.
+    plain = InterviewFlow(questions=list(QUESTIONS)).opening_instruction(0)
+    assert "saya Sari, pewawancara AI" in plain and "untuk posisi" not in plain
+
+
+def test_instructions_name_persona_and_forbid_claiming_human():
+    text = build_instructions(
+        {
+            "title": "Interview CS",
+            "interviewer_name": "Raka",
+            "candidate_first_name": "Budi",
+            "position": "Customer Service",
+            "questions": [],
+        }
+    )
+    assert text.startswith('Nama Anda Raka, pewawancara AI untuk posisi "Customer Service"')
+    assert "jangan pernah mengaku manusia" in text and "Budi" in text
+
+
 def test_follow_up_quota_enforced_per_question():
     flow = InterviewFlow(questions=list(QUESTIONS))
     assert "Tidak ada pertanyaan aktif" in flow.request_follow_up(user_turns=0)

@@ -252,6 +252,29 @@ def conversation_guidelines(template: AIInterviewTemplate) -> list[InterviewGuid
     return builtin_guidelines() + custom
 
 
+DEFAULT_INTERVIEWER_NAME = "Sari"
+
+
+def interviewer_name(db: Session) -> str:
+    return (get_interview_settings(db).interviewer_name or "").strip() or DEFAULT_INTERVIEWER_NAME
+
+
+def _candidate_first_name(db: Session, response: AIInterviewResponse) -> str:
+    candidate = db.get(Candidate, response.candidate_id)
+    name = (candidate.full_name if candidate else "") or ""
+    if name == FORGOTTEN_CANDIDATE_NAME:
+        return ""
+    return name.split()[0] if name.split() else ""
+
+
+def _position_title(
+    db: Session, response: AIInterviewResponse, template: AIInterviewTemplate
+) -> str | None:
+    job_id = response.job_order_id or template.job_order_id
+    job = db.get(JobOrder, job_id) if job_id else None
+    return job.title if job else None
+
+
 def get_interview_settings(db: Session) -> AIInterviewSettings:
     """Satu baris per tenant, dibuat on-demand (pola HrDocumentSettings)."""
     row = db.execute(select(AIInterviewSettings)).scalars().first()
@@ -267,17 +290,32 @@ def update_interview_settings(
     db: Session, user, payload: AIInterviewSettingsUpdate
 ) -> AIInterviewSettings:
     row = get_interview_settings(db)
-    old = row.retention_days
-    row.retention_days = payload.retention_days
-    db.commit()
+    by = getattr(user, "email", "?")
+    if payload.retention_days is not None and payload.retention_days != row.retention_days:
+        old = row.retention_days
+        row.retention_days = payload.retention_days
+        db.commit()
+        audit.log_event(
+            db,
+            action="ai_interview.retention_changed",
+            entity_type="ai_interview_settings",
+            entity_id=row.id,
+            detail={"old": old, "new": row.retention_days, "by": by},
+        )
+    if payload.interviewer_name is not None:
+        name = " ".join(payload.interviewer_name.split())
+        if name and len(name) < 2:
+            raise HTTPException(status_code=422, detail="Nama pewawancara minimal 2 huruf")
+        row.interviewer_name = name or None
+        db.commit()
+        audit.log_event(
+            db,
+            action="ai_interview.interviewer_name_changed",
+            entity_type="ai_interview_settings",
+            entity_id=row.id,
+            detail={"new": row.interviewer_name, "by": by},
+        )
     db.refresh(row)
-    audit.log_event(
-        db,
-        action="ai_interview.retention_changed",
-        entity_type="ai_interview_settings",
-        entity_id=row.id,
-        detail={"old": old, "new": row.retention_days, "by": getattr(user, "email", "?")},
-    )
     return row
 
 
@@ -1552,6 +1590,8 @@ def get_session(db: Session, token: str) -> PublicInterviewSessionOut:
             video_recording=(
                 template.mode == AIInterviewMode.realtime_voice and video_consented(response)
             ),
+            interviewer_name=interviewer_name(db),
+            candidate_name=_candidate_first_name(db, response),
         )
     finally:
         set_tenant(prev_tenant)
@@ -1886,6 +1926,9 @@ def get_voice_context(db: Session, token: str) -> VoiceContextOut:
         return VoiceContextOut(
             title=template.title,
             objective=template.objective,
+            interviewer_name=interviewer_name(db),
+            candidate_first_name=_candidate_first_name(db, response),
+            position=_position_title(db, response, template),
             questions=questions,
             criteria=criteria,
             guidelines=conversation_guidelines(template),

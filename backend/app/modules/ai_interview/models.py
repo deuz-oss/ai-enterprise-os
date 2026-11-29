@@ -253,6 +253,10 @@ class AIInterviewSettings(TenantMixin, Base):
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     retention_days: Mapped[int] = mapped_column(Integer, default=180)
+    # Nama persona pewawancara AI ("Halo, saya Sari, pewawancara AI ...").
+    # NULL = nama bawaan (service.DEFAULT_INTERVIEWER_NAME). Selalu disebut
+    # sebagai pewawancara AI -- nama tidak boleh membuatnya tampak manusia.
+    interviewer_name: Mapped[str | None] = mapped_column(String(40), nullable=True)
     avatar_image_key: Mapped[str | None] = mapped_column(String(500), nullable=True)
     avatar_image_updated_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
