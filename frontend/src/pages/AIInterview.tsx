@@ -7,6 +7,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, formatDate } from "../api/client";
 import { RecordingPlayer, type SeekRequest } from "../components/RecordingPlayer";
 import { CandidateVideoPlayer } from "../components/CandidateVideoPlayer";
+import { DialogueTranscript, ReportSummary, ScoreRing } from "../components/interview/InterviewReport";
 import { AvatarImageCard, type AiInterviewSettings } from "../components/AvatarImageCard";
 
 interface Question {
@@ -73,6 +74,7 @@ interface InterviewResponse {
   }[];
   transcript_text: string | null;
   transcript_clean: string | null;
+  transcript_offsets?: (number | null)[];
   has_recording: boolean;
   recording_size_bytes: number | null;
   ai_score_overall: number | null;
@@ -208,52 +210,6 @@ function fmtSec(sec: number): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
-/** Transkrip sesi suara: versi dirapikan (tanpa "eh/anu") untuk dibaca,
- * versi asli tetap bisa dibuka karena HANYA versi asli yang dipakai
- * penilaian & kutipan bukti. */
-function TranscriptView({ raw, clean }: { raw: string; clean: string | null }) {
-  const [showRaw, setShowRaw] = useState(false);
-  const text = showRaw || !clean ? raw : clean;
-  return (
-    <details className="mt-1">
-      <summary className="cursor-pointer text-xs text-[var(--accent)]">
-        Lihat transkrip percakapan
-      </summary>
-      {clean && (
-        <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-[var(--text-muted)]">
-          <span>
-            {showRaw
-              ? "Versi asli speech-to-text — dasar penilaian & kutipan bukti."
-              : "Versi dirapikan AI untuk dibaca (kata pengisi dibuang). Tidak dipakai untuk penilaian."}
-          </span>
-          <button
-            type="button"
-            onClick={() => setShowRaw((v) => !v)}
-            className="font-medium underline hover:opacity-80"
-            style={{ color: "var(--accent)" }}
-          >
-            {showRaw ? "Tampilkan versi rapi" : "Tampilkan versi asli"}
-          </button>
-        </div>
-      )}
-      <div className="mt-1 space-y-0.5 text-xs text-[var(--text-muted)]">
-        {text.split("\n").map((line, i) =>
-          // Penanda pertanyaan dari agen terstruktur (Fase 4): "## Pertanyaan N: ..."
-          line.startsWith("## ") ? (
-            <p key={i} className="pt-2 font-semibold text-[var(--text)]">
-              {line.slice(3)}
-            </p>
-          ) : (
-            <p key={i} className="whitespace-pre-line">
-              {line}
-            </p>
-          )
-        )}
-      </div>
-    </details>
-  );
-}
-
 function ScoreBreakdown({
   items,
   model,
@@ -277,111 +233,104 @@ function ScoreBreakdown({
   const version = items.find((b) => b.rubric_version)?.rubric_version;
   return (
     <div className="mt-3 space-y-2">
-      {items.map((b) => {
-        const unsupported = isRubric && !b.supported;
-        return (
-          <div
-            key={b.criterion_key}
-            className="rounded-lg p-3"
-            style={{
-              border: "1px solid var(--border)",
-              backgroundColor: unsupported ? "var(--bg)" : "var(--bg-elevated)",
-            }}
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-sm font-medium text-[var(--text)]">
-                {b.label ?? b.criterion_key}
-                {b.weight !== undefined && (
-                  <span className="ml-1.5 text-xs font-normal text-[var(--text-muted)]">
-                    bobot {b.weight}
-                  </span>
-                )}
-              </p>
-              <span className="flex items-center gap-2">
-                {b.stable === false && (
-                  <span
-                    className="pill p-yellow"
-                    title={`Penilaian AI independen memberi hasil berbeda (${(b.score_runs ?? [])
-                      .map((x) => x ?? "tanpa bukti")
-                      .join(" vs ")}). Periksa jawaban kandidat secara manual.`}
-                  >
-                    Tidak stabil
-                  </span>
-                )}
-                {unsupported ? (
-                  <span className="pill p-yellow" title="Tidak ada kutipan jawaban kandidat yang mendukung skor ini">
-                    Tanpa bukti — tidak dihitung
-                  </span>
-                ) : (
-                  <span className="text-sm font-semibold tabular-nums text-[var(--text)]">
-                    {b.score ?? "–"}
-                  </span>
-                )}
-              </span>
-            </div>
-            {!unsupported && b.score !== null && (
-              <div
-                className="mt-1.5 h-1.5 overflow-hidden rounded-full"
-                style={{ backgroundColor: "var(--hover)" }}
-                role="meter"
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={b.score}
-                aria-label={`Skor ${b.label ?? b.criterion_key}`}
-              >
-                <div
-                  className="h-full rounded-full"
-                  style={{ width: `${b.score}%`, backgroundColor: "var(--accent)" }}
-                />
-              </div>
-            )}
-            {b.reasoning && <p className="mt-2 text-xs text-[var(--text-muted)]">{b.reasoning}</p>}
-            {(b.evidence ?? []).length > 0 && (
-              <ul className="mt-2 space-y-1">
-                {b.evidence!.map((q) => {
-                  const ref = b.evidence_refs?.find((r) => r.quote === q);
-                  const qno = ref ? questionNo(ref.question_id) : null;
-                  return (
-                    <li
-                      key={q}
-                      className="flex items-start justify-between gap-2 rounded-r-md py-1 pl-2.5 pr-2 text-xs text-[var(--text)]"
-                      style={{ borderLeft: "3px solid var(--accent)", backgroundColor: "var(--accent-tint)" }}
+      <div className="grid gap-2 md:grid-cols-2">
+        {items.map((b) => {
+          const unsupported = isRubric && !b.supported;
+          return (
+            <div
+              key={b.criterion_key}
+              className="rounded-lg p-3 shadow-sm"
+              style={{
+                border: "1px solid var(--border)",
+                backgroundColor: unsupported ? "var(--bg)" : "var(--bg-elevated)",
+              }}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-sm font-medium text-[var(--text)]">
+                  {b.label ?? b.criterion_key}
+                  {b.weight !== undefined && (
+                    <span className="ml-1.5 text-xs font-normal text-[var(--text-muted)]">
+                      bobot {b.weight}
+                    </span>
+                  )}
+                </p>
+                <span className="flex items-center gap-2">
+                  {b.stable === false && (
+                    <span
+                      className="pill p-yellow"
+                      title={`Penilaian AI independen memberi hasil berbeda (${(b.score_runs ?? [])
+                        .map((x) => x ?? "tanpa bukti")
+                        .join(" vs ")}). Periksa jawaban kandidat secara manual.`}
                     >
-                      <span>
-                        “{q}”
-                        {qno && <span className="ml-1.5 text-[11px] text-[var(--text-muted)]">{qno}</span>}
-                      </span>
-                      {ref &&
-                        ref.start !== null &&
-                        (ref.source === "session" ? hasSessionRecording : ref.question_id) && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onPlayEvidence(
-                              ref.source === "session" ? SESSION_TARGET : ref.question_id!,
-                              ref.start!
-                            )
-                          }
-                          className="shrink-0 font-medium tabular-nums underline hover:opacity-80"
-                          style={{ color: "var(--accent)" }}
-                          aria-label={`Dengarkan kutipan di ${qno ?? "jawaban"} detik ${fmtSec(ref.start)}`}
-                        >
-                          ▶ {fmtSec(ref.start)}
-                        </button>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-            {(b.dropped_quotes ?? 0) > 0 && (
-              <p className="mt-1.5 text-[11px] text-[var(--text-muted)]">
-                {b.dropped_quotes} kutipan dari AI dibuang karena tidak ditemukan di jawaban kandidat.
-              </p>
-            )}
-          </div>
-        );
-      })}
+                      Tidak stabil
+                    </span>
+                  )}
+                  {unsupported ? (
+                    <span className="pill p-yellow" title="Tidak ada kutipan jawaban kandidat yang mendukung skor ini">
+                      Tanpa bukti — tidak dihitung
+                    </span>
+                  ) : b.score !== null ? (
+                    <ScoreRing score={b.score} size={52} label={`Skor ${b.label ?? b.criterion_key}`} />
+                  ) : (
+                    <span className="text-sm font-semibold tabular-nums text-[var(--text)]">–</span>
+                  )}
+                </span>
+              </div>
+              {b.reasoning && (
+                <>
+                  <p className="mt-2 text-[11px] font-medium uppercase tracking-wide text-[var(--text-muted)]">
+                    Umpan balik
+                  </p>
+                  <p className="mt-0.5 text-xs text-[var(--text)]">{b.reasoning}</p>
+                </>
+              )}
+              {(b.evidence ?? []).length > 0 && (
+                <ul className="mt-2 space-y-1">
+                  {b.evidence!.map((q) => {
+                    const ref = b.evidence_refs?.find((r) => r.quote === q);
+                    const qno = ref ? questionNo(ref.question_id) : null;
+                    return (
+                      <li
+                        key={q}
+                        className="flex items-start justify-between gap-2 rounded-r-md py-1 pl-2.5 pr-2 text-xs text-[var(--text)]"
+                        style={{ borderLeft: "3px solid var(--accent)", backgroundColor: "var(--accent-tint)" }}
+                      >
+                        <span>
+                          “{q}”
+                          {qno && <span className="ml-1.5 text-[11px] text-[var(--text-muted)]">{qno}</span>}
+                        </span>
+                        {ref &&
+                          ref.start !== null &&
+                          (ref.source === "session" ? hasSessionRecording : ref.question_id) && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onPlayEvidence(
+                                ref.source === "session" ? SESSION_TARGET : ref.question_id!,
+                                ref.start!
+                              )
+                            }
+                            className="shrink-0 font-medium tabular-nums underline hover:opacity-80"
+                            style={{ color: "var(--accent)" }}
+                            aria-label={`Dengarkan kutipan di ${qno ?? "jawaban"} detik ${fmtSec(ref.start)}`}
+                          >
+                            ▶ {fmtSec(ref.start)}
+                          </button>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+              {(b.dropped_quotes ?? 0) > 0 && (
+                <p className="mt-1.5 text-[11px] text-[var(--text-muted)]">
+                  {b.dropped_quotes} kutipan dari AI dibuang karena tidak ditemukan di jawaban kandidat.
+                </p>
+              )}
+            </div>
+          );
+        })}
+      </div>
       <p className="text-[11px] text-[var(--text-muted)]">
         {isRubric
           ? "Skor total = rata-rata berbobot kriteria yang didukung kutipan jawaban kandidat. "
@@ -1381,8 +1330,12 @@ export default function AIInterview() {
                     </p>
                   )}
                   {!r.data_purged_at && <AudioFlagsNotice flags={r.audio_flags} />}
-                  {r.ai_narrative && (
-                    <p className="mt-2 text-sm text-[var(--text-muted)]">{r.ai_narrative}</p>
+                  {!r.data_purged_at && (
+                    <ReportSummary
+                      overall={r.ai_score_overall}
+                      original={r.ai_score_original}
+                      narrative={r.ai_narrative}
+                    />
                   )}
                   {r.has_recording && !r.data_purged_at && (
                     <RecordingPlayer
@@ -1397,7 +1350,22 @@ export default function AIInterview() {
                   )}
                   {r.has_video && !r.data_purged_at && <CandidateVideoPlayer responseId={r.id} />}
                   {r.transcript_text && (
-                    <TranscriptView raw={r.transcript_text} clean={r.transcript_clean} />
+                    <DialogueTranscript
+                      raw={r.transcript_text}
+                      clean={r.transcript_clean}
+                      offsets={r.transcript_offsets ?? []}
+                      onSeek={
+                        r.has_recording
+                          ? (at) =>
+                              setEvidenceSeek({
+                                responseId: r.id,
+                                questionId: SESSION_TARGET,
+                                at: Math.max(0, at - 0.5),
+                                nonce: Date.now(),
+                              })
+                          : undefined
+                      }
+                    />
                   )}
                   {r.answers.length > 0 && (
                     <details

@@ -243,6 +243,8 @@ class AIInterviewResponseOut(BaseModel):
     answers: list[dict]
     transcript_text: str | None
     transcript_clean: str | None = None
+    # Laporan: transkrip bertimestamp (detik per baris transcript_text).
+    transcript_offsets: list[float | None] = []
     has_recording: bool = False
     recording_size_bytes: int | None = None
     # Rekaman video kandidat (kamera) -- hanya untuk ditinjau manusia.

@@ -223,6 +223,18 @@ class AIInterviewResponse(TenantMixin, Base):
         return self.recording_object_key is not None
 
     @property
+    def transcript_offsets(self) -> list[float | None]:
+        """Detik mulai tiap baris `transcript_text` di rekaman sesi (None =
+        tanpa waktu, mis. baris penanda)."""
+        try:
+            data = json.loads(self.transcript_offsets_json) if self.transcript_offsets_json else []
+        except (TypeError, ValueError):
+            return []
+        if not isinstance(data, list):
+            return []
+        return [float(x) if isinstance(x, int | float) else None for x in data]
+
+    @property
     def video_parts(self) -> list[str]:
         try:
             data = json.loads(self.video_parts_json) if self.video_parts_json else []

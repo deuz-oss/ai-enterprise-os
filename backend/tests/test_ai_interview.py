@@ -1987,6 +1987,10 @@ def test_voice_evidence_links_to_session_recording_and_rescoring_uses_transcript
         "start": 12.75,
         "source": "session",
     }
+    # Laporan: transkrip bertimestamp -- satu offset per baris transkrip.
+    assert detail["transcript_offsets"] == [
+        float(x) if x is not None else None for x in _VOICE_OFFSETS
+    ]
     first_overall = detail["ai_score_overall"]
     assert first_overall is not None
 
