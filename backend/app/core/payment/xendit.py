@@ -37,6 +37,12 @@ _TIMEOUT = httpx.Timeout(60.0, connect=10.0)
 # pendek; timeout = status `unknown`, direkonsiliasi, bukan dicoba key baru.
 _CHARGE_TIMEOUT = httpx.Timeout(20.0, connect=5.0)
 _BASE_URL = "https://api.xendit.co"
+# Customers API: header `api-version` bernilai "2020-10-31" atau "2020-05-19"
+# (docs.xendit.co/apidocs/create-customer-request); tanpa header, bentuk
+# respons mengikuti versi default akun -- dipatok supaya tidak berubah diam-diam.
+_CUSTOMERS_API_VERSION = "2020-10-31"
+# `business_detail.business_name` maks 50 karakter (sumber yang sama).
+_BUSINESS_NAME_MAX = 50
 
 # Pemetaan status invoice Xendit -> status internal.
 _STATUS_MAP = {
@@ -132,10 +138,11 @@ class XenditAdapter(PaymentAdapter):
     # Fase 28 lanjutan: metode bayar tersimpan & charge merchant-initiated.
     #
     # SELURUH bagian ini ditulis berdasarkan dokumentasi publik Xendit dan
-    # BELUM diverifikasi terhadap akun Aeos (lihat
-    # docs/03-architecture/billing-opsi-g-completion.md §5.2). Setiap titik
-    # yang bergantung asumsi diberi "TODO verifikasi Xendit". Test TIDAK
-    # memanggil kelas ini -- semua test memakai SandboxPaymentAdapter.
+    # BELUM diverifikasi terhadap akun Aeos. Dicocokkan dengan dokumen publik
+    # pada 2026-11-29 (docs/03-architecture/xendit-verifikasi-2026-11.md);
+    # yang masih butuh sandbox ditandai "TODO verifikasi sandbox". Bentuk
+    # request dikunci tanpa jaringan di tests/test_xendit_contract.py; alur
+    # billing lain memakai SandboxPaymentAdapter.
     #
     # Aturan keras: payload request pembuatan payment method TIDAK PERNAH
     # di-log (hanya ID & status), dan tidak pernah berisi PAN/CVV -- kartu
@@ -150,6 +157,7 @@ class XenditAdapter(PaymentAdapter):
         what: str,
         json: dict | None = None,
         params: dict | None = None,
+        headers: dict | None = None,
     ) -> dict:
         try:
             resp = httpx.request(
@@ -158,6 +166,7 @@ class XenditAdapter(PaymentAdapter):
                 auth=self._auth(),
                 json=json,
                 params=params,
+                headers=headers,
                 timeout=_TIMEOUT,
             )
             resp.raise_for_status()
@@ -171,23 +180,38 @@ class XenditAdapter(PaymentAdapter):
             raise HTTPException(status_code=502, detail="Gagal menghubungi Xendit") from exc
 
     def ensure_customer(self, *, reference_id: str, email: str | None, name: str) -> CustomerResult:
-        # TODO verifikasi Xendit: endpoint `POST /customers` (perlu header
-        # `API-VERSION`?), field `type=BUSINESS` + `business_detail`, dan
-        # pencarian `GET /customers?reference_id=` untuk idempotensi.
+        # Terverifikasi dokumen (2026-11-29): `POST /customers`, header
+        # `api-version`, `type=BUSINESS` + `business_detail.business_name`
+        # (maks 50), header `idempotency-key` opsional. `GET /customers?
+        # reference_id=` hanya ada di dokumen arsip (respons berupa ARRAY);
+        # bentuk respons versi 2020-10-31 belum terkonfirmasi, jadi dua bentuk
+        # diterima. TODO verifikasi sandbox: bentuk respons pencarian.
+        headers = {"api-version": _CUSTOMERS_API_VERSION}
         existing = self._request(
-            "GET", "/customers", what="pencarian customer", params={"reference_id": reference_id}
+            "GET",
+            "/customers",
+            what="pencarian customer",
+            params={"reference_id": reference_id},
+            headers=headers,
         )
-        rows = existing.get("data") if isinstance(existing, dict) else None
+        rows = existing.get("data") if isinstance(existing, dict) else existing
         if rows:
             return CustomerResult(provider_customer_id=str(rows[0]["id"]))
         payload: dict = {
             "reference_id": reference_id,
             "type": "BUSINESS",
-            "business_detail": {"business_name": name[:255]},
+            "business_detail": {"business_name": name.strip()[:_BUSINESS_NAME_MAX]},
         }
         if email:
             payload["email"] = email
-        data = self._request("POST", "/customers", what="pembuatan customer", json=payload)
+        data = self._request(
+            "POST",
+            "/customers",
+            what="pembuatan customer",
+            json=payload,
+            # Retry jaringan tidak membuat customer ganda.
+            headers={**headers, "idempotency-key": reference_id[:100]},
+        )
         return CustomerResult(provider_customer_id=str(data["id"]))
 
     def _pm_result(self, data: dict) -> PaymentMethodResult:
@@ -215,10 +239,12 @@ class XenditAdapter(PaymentAdapter):
         success_return_url: str,
         failure_return_url: str,
     ) -> PaymentMethodResult:
-        # TODO verifikasi Xendit: Payment Methods API v2 (`/v2/payment_methods`)
-        # vs Payments API v3 (`/v3/payment_tokens`) untuk merchant baru; bentuk
-        # persis field kartu ber-token (`card.card_information.token_id`?); dan
-        # apakah 3DS terjadi di sini atau saat pembuatan token Xendit.js.
+        # Verifikasi dokumen 2026-11-29: `/v2/payment_methods` ada tetapi sudah
+        # digantikan `POST /v3/payment_tokens` (api-version 2024-11-11) di
+        # panduan migrasi; tidak ada tanggal penghentian. TODO verifikasi
+        # sandbox: field kartu v2 `card.card_information.token_id`, letak 3DS,
+        # dan apakah akun baru masih boleh memakai v2. Lihat
+        # docs/03-architecture/xendit-verifikasi-2026-11.md.
         channel_properties = {
             "success_return_url": success_return_url,
             "failure_return_url": failure_return_url,
@@ -257,7 +283,8 @@ class XenditAdapter(PaymentAdapter):
         return self._pm_result(data)
 
     def expire_payment_method(self, provider_payment_method_id: str) -> None:
-        # TODO verifikasi Xendit: `POST /v2/payment_methods/{id}/expire`.
+        # TODO verifikasi sandbox: `POST /v2/payment_methods/{id}/expire`
+        # (tidak ada di halaman v3 yang dibaca; padanan v3 belum dicari).
         self._request(
             "POST",
             f"/v2/payment_methods/{provider_payment_method_id}/expire",
@@ -266,9 +293,11 @@ class XenditAdapter(PaymentAdapter):
 
     @staticmethod
     def _charge_result(data: dict) -> ChargeResult:
-        failure = data.get("failure_code")
+        failure = data.get("failure_code") or (data.get("latest_payment") or {}).get("failure_code")
+        # v2: `id`; v3: `payment_request_id` (dokumen get-payment-request).
+        charge_id = data.get("id") or data.get("payment_request_id")
         return ChargeResult(
-            provider_charge_id=str(data["id"]) if data.get("id") else None,
+            provider_charge_id=str(charge_id) if charge_id else None,
             status=normalize_charge_status(data.get("status")),
             failure_code=str(failure)[:80] if failure else None,
             paid_at=data.get("updated"),
@@ -284,10 +313,12 @@ class XenditAdapter(PaymentAdapter):
         idempotency_key: str,
         description: str,
     ) -> ChargeResult:
-        # TODO verifikasi Xendit: (i) charge kartu tersimpan sebagai MIT tanpa
-        # 3DS ulang; (ii) GoPay linked account boleh didebit tanpa interaksi
-        # pengguna untuk nominal ini (limit GoPay tokenized); (iii) header
-        # `idempotency-key` dihormati di `POST /payment_requests`.
+        # Ini bentuk v2 (`POST /payment_requests`, `amount`,
+        # `payment_method_id`). Di v3 menjadi `POST /v3/payment_requests` +
+        # `request_amount` + `payment_token_id` + `type=PAY` + header
+        # `api-version` (dokumen 2026-11-29). TODO verifikasi sandbox: (i) MIT
+        # kartu tanpa 3DS ulang; (ii) limit GoPay tokenized; (iii)
+        # `idempotency-key` -- TIDAK tercantum di halaman create v3.
         payload: dict = {
             "amount": int(amount),
             "currency": "IDR",
@@ -327,8 +358,9 @@ class XenditAdapter(PaymentAdapter):
         return self._charge_result(data)
 
     def get_charge_by_reference(self, reference_id: str) -> ChargeResult | None:
-        # TODO verifikasi Xendit: `GET /payment_requests?reference_id=` dan
-        # bentuk respons list (`data: [...]`).
+        # TODO verifikasi sandbox: endpoint list ada (`GET
+        # /v3/payment_requests` di panduan migrasi), tetapi filter
+        # `reference_id` dan bentuk `data: [...]` tidak tercantum.
         try:
             resp = httpx.get(
                 f"{_BASE_URL}/payment_requests",

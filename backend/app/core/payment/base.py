@@ -105,6 +105,12 @@ class PaymentGatewayTimeout(Exception):
 _STATUS_INVOICE = {"PAID": "paid", "SETTLED": "paid", "EXPIRED": "expired"}
 _PAYMENT_EVENT_STATUS = {
     "SUCCEEDED": "succeeded",
+    # Payments API v3 (docs.xendit.co/apidocs/get-payment-request): status
+    # payment request. AUTHORIZED = kartu manual-capture, belum tertagih.
+    "CANCELED": "failed",
+    "EXPIRED": "failed",
+    "AUTHORIZED": "pending",
+    "ACCEPTING_PAYMENTS": "pending",
     "FAILED": "failed",
     "PENDING": "pending",
     "REQUIRES_ACTION": "requires_action",
@@ -119,18 +125,31 @@ _PM_STATUS = {
 }
 _DIGITS = re.compile(r"\d")
 
+# Nama event Payments API v3 -> nama v2 yang dipakai kode billing.
+# Sumber: docs.xendit.co/docs/migrate-payment-api-v2-to-v3 (dibaca 2026-11-29).
+_V3_EVENT_ALIASES = {
+    "payment.capture": "payment.succeeded",
+    "payment.failure": "payment.failed",
+    "payment_token.activation": "payment_method.activated",
+    "payment_token.expiry": "payment_method.expired",
+    "payment_token.failure": "payment_method.failed",
+}
+
 
 def extract_display(data: dict) -> PaymentMethodDisplay:
     """Ambil metadata tampilan dari objek payment method gateway dengan
     ALLOWLIST field (bukan blocklist). 4 digit terakhir diambil dari nomor
     yang SUDAH disamarkan gateway (`masked_card_number`), bukan PAN.
 
-    TODO verifikasi Xendit: nama field persis `card.card_information`
-    (`masked_card_number`, `expiry_month`, `expiry_year`, `network`) dan
-    `ewallet.account.account_details` di Payment Methods API v2/v3.
+    Verifikasi dokumen 2026-11-29 (docs/03-architecture/xendit-verifikasi-
+    2026-11.md): nama field `masked_card_number`, `expiry_month`,
+    `expiry_year`, `network` TERKONFIRMASI di v3 di bawah
+    `channel_properties.card_details`; jalur v2 `card.card_information` dan
+    `ewallet.account.account_details` BELUM terkonfirmasi (perlu sandbox).
     """
     card = data.get("card") or {}
-    info = card.get("card_information") or card
+    v3_card = (data.get("channel_properties") or {}).get("card_details") or {}
+    info = card.get("card_information") or v3_card or card
     brand = info.get("network") or info.get("brand")
     masked = str(info.get("masked_card_number") or "")
     last4 = masked[-4:] if len(masked) >= 4 and _DIGITS.search(masked[-4:]) else None
@@ -171,9 +190,11 @@ def parse_xendit_style_webhook(headers: dict[str, str], payload: dict) -> Webhoo
     2. Webhook berbasis event (`{"event": "...", "data": {...}}`) untuk
        Payment Request & Payment Method.
 
-    TODO verifikasi Xendit: nama event persis (`payment.succeeded`,
-    `payment_method.activated`, ...) dan apakah header `webhook-id` dikirim
-    untuk dedup; bila tidak, fallback `{event}:{object}:{status}`.
+    Verifikasi dokumen 2026-11-29: `payment.succeeded`/`payment.failed` adalah
+    nama v2; v3 memakai `payment.capture`/`payment.failure` dan
+    `payment_token.*` -- keduanya diterima (`_V3_EVENT_ALIASES`). Header
+    `webhook-id` didokumentasikan (arsip) untuk idempotensi; fallback
+    `{event}:{object}:{status}` tetap ada.
     """
     lowered = {k.lower(): v for k, v in headers.items()}
     event_name = payload.get("event")
@@ -195,7 +216,7 @@ def parse_xendit_style_webhook(headers: dict[str, str], payload: dict) -> Webhoo
         )
 
     data = payload.get("data") or {}
-    event_name = str(event_name)
+    event_name = _V3_EVENT_ALIASES.get(str(event_name), str(event_name))
     vendor_status = str(data.get("status") or "").upper()
     if event_name.startswith("payment_method."):
         object_id = data.get("id")
@@ -209,8 +230,9 @@ def parse_xendit_style_webhook(headers: dict[str, str], payload: dict) -> Webhoo
         display = extract_display(data)
         failure = data.get("failure_code")
     elif event_name.startswith("payment."):
-        # Charge kita = Payment Request; webhook `payment.*` membawa
-        # `payment_request_id` (TODO verifikasi Xendit) -- fallback `id`.
+        # Charge kita = Payment Request. Di v3 id-nya `payment_request_id`
+        # (terkonfirmasi di objek payment request); isi payload webhook
+        # `payment.*` belum terkonfirmasi -- fallback `id`.
         object_id = data.get("payment_request_id") or data.get("id")
         status = normalize_charge_status(vendor_status or event_name.split(".", 1)[1])
         suffix = event_name.split(".", 1)[1]
