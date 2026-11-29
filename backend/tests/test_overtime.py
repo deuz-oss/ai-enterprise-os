@@ -24,6 +24,23 @@ def _submit_overtime(client, headers, **overrides):
     return client.post("/api/v1/me/overtime-requests", headers=headers, json=body)
 
 
+def _same_created_at(client) -> None:
+    from datetime import UTC, datetime
+
+    from app.modules.ess.models import OvertimeRequest
+    from sqlalchemy import update
+
+    db = client.testing_session()
+    try:
+        res = db.execute(
+            update(OvertimeRequest).values(created_at=datetime(2026, 1, 1, tzinfo=UTC))
+        )
+        assert res.rowcount == 2
+        db.commit()
+    finally:
+        db.close()
+
+
 def test_overtime_request_flow_submit_decide_cancel(client):
     admin, headers, emp_id = _setup_linked_karyawan(client)
 
@@ -88,7 +105,11 @@ def test_overtime_request_flow_submit_decide_cancel(client):
     assert cancelled.json()["status"] == "dibatalkan"
 
     # daftar milik sendiri terurut terbaru dulu (tiebreak tanggal saat
-    # created_at sama-sama dalam detik yang sama) + filter status sisi HR
+    # created_at sama-sama dalam detik yang sama) + filter status sisi HR.
+    # created_at disamakan eksplisit: `func.now()` SQLite beresolusi detik,
+    # jadi dua pengajuan di atas bisa jatuh di detik berbeda dan urutannya
+    # bergantung jam (gagal sesekali di CI).
+    _same_created_at(client)
     mine = client.get("/api/v1/me/overtime-requests", headers=headers).json()
     assert [row["status"] for row in mine] == ["disetujui", "dibatalkan"]
     approved_only = client.get(
