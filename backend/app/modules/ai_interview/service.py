@@ -118,7 +118,11 @@ _SCORE_SYSTEM_PROMPT = (
 
 # Naikkan versi setiap kali teks di bawah berubah -- bukti persetujuan per
 # respons menyimpan versi yang disetujui kandidat saat itu.
-CONSENT_VERSION = "2026-10-23.1"
+CONSENT_VERSION = "2026-11-29.1"
+# Versi persetujuan yang mencakup rekaman VIDEO kandidat. Kandidat yang
+# menyetujui versi lama tetap bisa interview, tapi videonya tidak direkam
+# (lihat `_require_consent`: kenaikan versi tidak memaksa setuju ulang).
+VIDEO_CONSENT_VERSIONS = frozenset({"2026-11-29.1"})
 DEFAULT_RETENTION_DAYS = 180
 
 _CONSENT_TEXT = (
@@ -129,16 +133,18 @@ _CONSENT_TEXT = (
     "jawaban), suara Anda direkam, diubah menjadi teks, dan rekamannya dapat diputar "
     "ulang oleh petugas rekrutmen saat meninjau hasil.\n"
     "2. AI hanya menilai ISI jawaban. AI tidak menilai emosi, nada suara, aksen, "
-    "ekspresi, atau cara bicara Anda.\n"
-    # 2026-10-23.1 (avatar video PoC, avatar-worker/): avatar tidak boleh
-    # tampil seolah manusia, dan video kandidat tidak dipakai sama sekali.
+    "ekspresi, wajah, penampilan, atau cara bicara Anda.\n"
+    # 2026-11-29.1: ruang interview bergaya video call -- kamera kandidat
+    # direkam untuk ditinjau MANUSIA saja. Avatar tetap wajib diungkap.
     "3. Pada interview percakapan langsung, pewawancara dapat tampil sebagai avatar video "
-    "buatan AI. Avatar itu bukan manusia dan tidak mewakili orang sungguhan. Kamera Anda "
-    "tidak dinyalakan: video Anda tidak direkam dan tidak dipakai untuk penilaian.\n"
+    "buatan AI. Avatar itu bukan manusia dan tidak mewakili orang sungguhan. Bila Anda "
+    "menyalakan kamera, video Anda direkam dan hanya dapat diputar ulang oleh petugas "
+    "rekrutmen; video tidak dipakai untuk penilaian AI. Kamera boleh dimatikan kapan "
+    "saja tanpa memengaruhi penilaian.\n"
     "4. Hasil penilaian AI bukan keputusan akhir. Setiap hasil ditinjau dan diputuskan "
     "oleh petugas rekrutmen.\n"
-    "5. Data interview (termasuk rekaman) disimpan paling lama {retention_days} hari "
-    "sejak interview "
+    "5. Data interview (termasuk rekaman suara dan video) disimpan paling lama "
+    "{retention_days} hari sejak interview "
     "dikirim, lalu dihapus otomatis.\n"
     "6. Anda dapat menarik persetujuan kapan saja lewat halaman ini. Seluruh jawaban, "
     "rekaman, transkrip, dan hasil penilaian AI Anda akan dihapus.\n"
@@ -460,11 +466,18 @@ def _purge_content(response: AIInterviewResponse, reason: str) -> None:
     jangan diam-diam meninggalkan rekaman biometrik)."""
     if response.recording_object_key:
         storage.delete_object(response.recording_object_key)
+    for key in [response.video_object_key, *response.video_parts]:
+        if key:
+            storage.delete_object(key)
     for answer in response.answers:  # rekaman jawaban mode async_recording
         if answer.get("audio_object_key"):
             storage.delete_object(answer["audio_object_key"])
     response.recording_object_key = None
     response.recording_size_bytes = None
+    response.video_object_key = None
+    response.video_parts_json = None
+    response.video_size_bytes = None
+    response.video_mime = None
     response.answers_json = None
     response.transcript_text = None
     response.transcript_clean = None
@@ -549,6 +562,9 @@ def _require_consent(response: AIInterviewResponse) -> None:
     # avatar tidak memproses data kandidat (kamera mati) dan UI panggilan
     # sudah menyatakan avatar buatan AI. Perubahan teks yang menambah
     # pemrosesan data kandidat WAJIB mengevaluasi ulang keputusan ini.
+    # 2026-11-29.1 (rekaman video kamera): pemrosesan baru itu dijaga
+    # terpisah oleh `video_consented` -- tanpa persetujuan versi itu video
+    # tidak diterima, interview suara tetap jalan.
     if response.consent_given_at is None:
         raise HTTPException(
             status_code=403,
@@ -1533,6 +1549,9 @@ def get_session(db: Session, token: str) -> PublicInterviewSessionOut:
             ],
             max_attempts=MAX_ANSWER_ATTEMPTS,
             max_answer_seconds=MAX_ANSWER_SECONDS,
+            video_recording=(
+                template.mode == AIInterviewMode.realtime_voice and video_consented(response)
+            ),
         )
     finally:
         set_tenant(prev_tenant)
@@ -2014,6 +2033,149 @@ def upload_voice_recording(
 
 
 RECORDING_URL_TTL_SECONDS = 15 * 60
+
+
+# ---------- Rekaman video kandidat (ruang interview bergaya video call) ----------
+
+# Browser memotong rekaman tiap ~10 detik (MediaRecorder timeslice); 640x360
+# @ ~600 kbps ≈ 0,75 MB/potongan. Batas total cukup untuk ±60 menit.
+MAX_VIDEO_CHUNK_BYTES = 8 * 1024 * 1024
+MAX_VIDEO_BYTES = 400 * 1024 * 1024
+_VIDEO_MIME = {"video/webm": "webm", "video/mp4": "mp4"}
+# Potongan terakhir dikirim setelah panggilan ditutup -- bisa tiba sesudah
+# agen mengirim transkrip (status "terkirim"). Lewat jendela ini rekaman
+# dianggap selesai.
+_VIDEO_UPLOAD_GRACE = timedelta(minutes=10)
+
+
+def video_consented(response: AIInterviewResponse) -> bool:
+    """Persetujuan yang berlaku mencakup rekaman video kamera."""
+    return (
+        response.consent_given_at is not None
+        and response.consent_withdrawn_at is None
+        and response.data_purged_at is None
+        and response.consent_version in VIDEO_CONSENT_VERSIONS
+    )
+
+
+def upload_video_chunk(
+    db: Session, token: str, *, seq: int, data: bytes, content_type: str
+) -> AIInterviewResponse:
+    """Kandidat mengunggah potongan rekaman video ke-`seq` (mulai 0).
+    Idempoten untuk potongan yang sudah diterima (unggah ulang setelah
+    jaringan putus); potongan yang melompat ditolak supaya file gabungan
+    tidak rusak. Potongan setelah digabung ditambahkan ke file gabungan."""
+    prev_tenant = get_tenant()
+    try:
+        response = _resolve_response_by_token(db, token)
+        _require_consent(response)
+        _ensure_data_present(response)
+        if not video_consented(response):
+            raise HTTPException(
+                status_code=403,
+                detail="Persetujuan Anda tidak mencakup rekaman video",
+            )
+        template = db.get(AIInterviewTemplate, response.template_id)
+        if template is None or template.mode != AIInterviewMode.realtime_voice:
+            raise HTTPException(
+                status_code=422, detail="Rekaman video hanya untuk interview langsung"
+            )
+        if response.status == AIInterviewResponseStatus.invited:
+            raise HTTPException(status_code=422, detail="Interview belum dimulai")
+        if response.submitted_at is not None:
+            submitted = response.submitted_at
+            if submitted.tzinfo is None:
+                submitted = submitted.replace(tzinfo=UTC)
+            if datetime.now(UTC) - submitted > _VIDEO_UPLOAD_GRACE:
+                raise HTTPException(status_code=409, detail="Rekaman video sudah ditutup")
+        parts = response.video_parts
+        received = len(parts) if response.video_object_key is None else _merged_count(response)
+        if seq < received:
+            return response  # potongan ini sudah diterima
+        if seq > received:
+            raise HTTPException(
+                status_code=409,
+                detail={"message": "Potongan video tidak berurutan", "expected_seq": received},
+            )
+        mime = (content_type or "").split(";")[0].strip().lower()
+        if mime not in _VIDEO_MIME or (response.video_mime and mime != response.video_mime):
+            raise HTTPException(status_code=422, detail="Rekaman harus video webm/mp4")
+        if not data:
+            raise HTTPException(status_code=422, detail="Potongan video kosong")
+        if len(data) > MAX_VIDEO_CHUNK_BYTES:
+            raise HTTPException(status_code=413, detail="Potongan video terlalu besar")
+        total = (response.video_size_bytes or 0) + len(data)
+        if total > MAX_VIDEO_BYTES:
+            raise HTTPException(status_code=413, detail="Rekaman video melebihi batas ukuran")
+        if response.video_object_key is not None:
+            # Sudah digabung (staf memutar saat potongan terakhir belum tiba).
+            merged = storage.get_object(response.video_object_key) + data
+            storage.put_object(response.video_object_key, merged, mime)
+            response.video_parts_json = json.dumps({"merged": seq + 1})
+        else:
+            key = storage.new_object_key(
+                f"ai-interview/video/{response.id}", f"part-{seq:05d}.{_VIDEO_MIME[mime]}"
+            )
+            storage.put_object(key, data, mime)
+            response.video_parts_json = json.dumps([*parts, key])
+        response.video_size_bytes = total
+        response.video_mime = mime
+        db.commit()
+        db.refresh(response)
+        if seq == 0:
+            audit.log_event(
+                db,
+                action="ai_interview.video_recording_started",
+                entity_type="ai_interview_response",
+                entity_id=response.id,
+                detail={"mime": mime},
+            )
+        return response
+    finally:
+        set_tenant(prev_tenant)
+
+
+def _merged_count(response: AIInterviewResponse) -> int:
+    """Jumlah potongan yang sudah masuk file gabungan."""
+    try:
+        data = json.loads(response.video_parts_json or "{}")
+    except (TypeError, ValueError):
+        return 0
+    return int(data.get("merged", 0)) if isinstance(data, dict) else 0
+
+
+def video_url(db: Session, user, response_id: str) -> str:
+    """Link putar rekaman video kandidat untuk staf (akses diaudit). Saat
+    pertama diminta, potongan digabung menjadi satu file (potongan
+    MediaRecorder berurutan = satu stream webm utuh) lalu dihapus."""
+    response = _get_response_or_404(db, response_id)
+    _ensure_data_present(response)
+    if not response.has_video:
+        raise HTTPException(status_code=404, detail="Interview ini tidak punya rekaman video")
+    if response.video_object_key is None:
+        parts = response.video_parts
+        mime = response.video_mime or "video/webm"
+        merged = b"".join(storage.get_object(k) for k in parts)
+        key = storage.new_object_key(
+            f"ai-interview/video/{response.id}", f"kamera.{_VIDEO_MIME.get(mime, 'webm')}"
+        )
+        storage.put_object(key, merged, mime)
+        response.video_object_key = key
+        response.video_parts_json = json.dumps({"merged": len(parts)})
+        db.commit()
+        for k in parts:
+            storage.delete_object(k)
+    audit.log_event(
+        db,
+        action="ai_interview.video_accessed",
+        entity_type="ai_interview_response",
+        entity_id=response.id,
+        object_key=response.video_object_key,
+        detail={"by": getattr(user, "email", "?")},
+    )
+    return storage.presigned_get_url(
+        response.video_object_key, expires_seconds=RECORDING_URL_TTL_SECONDS, no_store=True
+    )
 
 
 def recording_url(db: Session, user, response_id: str) -> str:

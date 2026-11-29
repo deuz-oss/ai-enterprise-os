@@ -151,6 +151,16 @@ class AIInterviewResponse(TenantMixin, Base):
     # lain saat retensi/penarikan persetujuan (`_purge_content`).
     recording_object_key: Mapped[str | None] = mapped_column(String(500))
     recording_size_bytes: Mapped[int | None] = mapped_column(Integer)
+    # Rekaman video kandidat (kamera + suara dari browser kandidat, sejak
+    # persetujuan 2026-11-29.1). Diunggah per potongan selama panggilan
+    # (`video_parts_json` = daftar object key potongan, urut) supaya
+    # rekaman tidak hilang bila tab ditutup; digabung jadi `video_object_key`
+    # saat pertama kali diputar staf. HANYA untuk ditinjau manusia -- tidak
+    # pernah masuk penilaian AI. Dihapus bersama isi lain (`_purge_content`).
+    video_object_key: Mapped[str | None] = mapped_column(String(500))
+    video_parts_json: Mapped[str | None] = mapped_column(Text)
+    video_size_bytes: Mapped[int | None] = mapped_column(Integer)
+    video_mime: Mapped[str | None] = mapped_column(String(40))
 
     ai_score_overall: Mapped[int | None] = mapped_column(Integer)
     # Fase 5 roadmap: skor AI sebelum disesuaikan reviewer (NULL = tidak
@@ -207,6 +217,18 @@ class AIInterviewResponse(TenantMixin, Base):
     @property
     def has_recording(self) -> bool:
         return self.recording_object_key is not None
+
+    @property
+    def video_parts(self) -> list[str]:
+        try:
+            data = json.loads(self.video_parts_json) if self.video_parts_json else []
+        except (TypeError, ValueError):
+            return []
+        return [str(k) for k in data] if isinstance(data, list) else []
+
+    @property
+    def has_video(self) -> bool:
+        return self.video_object_key is not None or bool(self.video_parts)
 
     @property
     def ai_score_breakdown(self) -> list[dict]:

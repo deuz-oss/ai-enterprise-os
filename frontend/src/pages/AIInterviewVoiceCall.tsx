@@ -7,7 +7,7 @@ import {
   RoomEvent,
   Track,
 } from "livekit-client";
-import { api } from "../api/client";
+import { api, API_URL } from "../api/client";
 import { InterviewRoom } from "../components/interview/InterviewRoom";
 import {
   type AgentState,
@@ -17,6 +17,12 @@ import {
   type TranscriptSegment,
   upsertSegment,
 } from "../lib/liveTranscript";
+import {
+  ChunkUploader,
+  InterviewVideoRecorder,
+  pickRecorderMime,
+  sendVideoChunk,
+} from "../lib/interviewVideoRecorder";
 
 /** Panggilan suara real-time AI Interview (Fase 2, self-hosted: LiveKit +
  * Whisper + LLM yang sama (core/llm.py) + facebook/mms-tts-ind). Backend
@@ -31,7 +37,12 @@ import {
  * Tampilan saat tersambung = ruang video call (components/interview/
  * InterviewRoom.tsx): tile pewawancara & kandidat, transkrip langsung kedua
  * pihak, bilah kontrol. Kamera kandidat TIDAK dikirim ke LiveKit/agen --
- * hanya tampil di layar kandidat (dan direkam di browser bila diizinkan). */
+ * hanya tampil di layar kandidat dan, bila persetujuannya mencakup video
+ * (`videoRecording`), direkam di browser lalu diunggah bertahap untuk
+ * ditinjau petugas (lib/interviewVideoRecorder.ts). Tidak dinilai AI. */
+
+// Batas tunggu unggahan potongan terakhir setelah panggilan ditutup.
+const VIDEO_FLUSH_MS = 60_000;
 
 const ATTRIBUTE_PUBLISH_ON_BEHALF = "lk.publish_on_behalf";
 
@@ -193,12 +204,15 @@ export function AIInterviewVoiceCall({
   title,
   interviewerName = "Pewawancara AI",
   candidateName = "Anda",
+  videoRecording = false,
   onEnded,
 }: {
   token: string;
   title: string;
   interviewerName?: string;
   candidateName?: string;
+  /** Persetujuan kandidat mencakup rekaman video kamera. */
+  videoRecording?: boolean;
   onEnded: (lastHeard: string | null) => void;
 }) {
   const [callState, setCallState] = useState<CallState>("idle");
@@ -228,6 +242,15 @@ export function AIInterviewVoiceCall({
   const cameraRef = useRef<MediaStream | null>(null);
   cameraRef.current = cameraStream;
   const [cameraError, setCameraError] = useState<string | null>(null);
+  // Kamera "dimatikan" = track dinonaktifkan (bukan dihentikan) supaya
+  // rekaman berjalan terus (bingkai hitam) dan kamera bisa dinyalakan lagi.
+  const [cameraOn, setCameraOn] = useState(false);
+  const recorderRef = useRef<InterviewVideoRecorder | null>(null);
+  const [recordingVideo, setRecordingVideo] = useState(false);
+  const [savingVideo, setSavingVideo] = useState(false);
+  // Track audio pewawancara yang sudah tersubscribe (untuk perekam yang
+  // baru mulai setelahnya).
+  const remoteAudioRef = useRef<MediaStreamTrack[]>([]);
 
   // `callState` ikut jadi dependensi: track avatar sering sudah tersubscribe
   // saat startCall masih menunggu izin mikrofon (state "connecting"), ketika
@@ -252,7 +275,43 @@ export function AIInterviewVoiceCall({
   function stopCamera() {
     cameraRef.current?.getTracks().forEach((t) => t.stop());
     setCameraStream(null);
+    setCameraOn(false);
   }
+
+  // Mulai merekam begitu panggilan tersambung DAN kamera tersedia (kamera
+  // bisa baru diizinkan di tengah panggilan).
+  useEffect(() => {
+    if (!videoRecording || callState !== "connected" || !cameraStream || recorderRef.current) {
+      return;
+    }
+    const mime = pickRecorderMime();
+    const video = cameraStream.getVideoTracks()[0];
+    if (!mime || !video) return;
+    try {
+      const uploader = new ChunkUploader((seq, blob) =>
+        sendVideoChunk(API_URL, token, seq, blob, mime)
+      );
+      const rec = new InterviewVideoRecorder(video, uploader, mime);
+      const mic = roomRef.current?.localParticipant.getTrackPublication(Track.Source.Microphone)
+        ?.track?.mediaStreamTrack;
+      if (mic) rec.addAudio(mic);
+      remoteAudioRef.current.forEach((t) => rec.addAudio(t));
+      recorderRef.current = rec;
+      setRecordingVideo(true);
+    } catch {
+      // Browser tanpa MediaRecorder/AudioContext: interview tetap jalan.
+    }
+  }, [videoRecording, callState, cameraStream, token]);
+
+  // Peringatkan bila tab ditutup saat potongan video terakhir diunggah.
+  useEffect(() => {
+    if (!savingVideo) return;
+    const warn = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [savingVideo]);
 
   async function startCamera() {
     if (!navigator.mediaDevices?.getUserMedia) {
@@ -263,6 +322,7 @@ export function AIInterviewVoiceCall({
       const stream = await navigator.mediaDevices.getUserMedia(CAMERA_CONSTRAINTS);
       setCameraError(null);
       setCameraStream(stream);
+      setCameraOn(true);
     } catch (err) {
       setCameraError(cameraErrorMessage(err));
     }
@@ -315,6 +375,8 @@ export function AIInterviewVoiceCall({
           const el = track.attach();
           audioEls.set(track, el);
           audioContainerRef.current?.appendChild(el);
+          remoteAudioRef.current.push(track.mediaStreamTrack);
+          recorderRef.current?.addAudio(track.mediaStreamTrack);
         } else if (track.kind === Track.Kind.Video && isAvatar(participant)) {
           setAvatarTrack(track);
         }
@@ -346,9 +408,8 @@ export function AIInterviewVoiceCall({
       });
       room.on(RoomEvent.Disconnected, () => {
         if (!connectedRef.current) return; // gagal tersambung -> ditangani catch
-        stopCamera();
         setCallState("ended");
-        onEnded(lastCandidateTurn(segmentsRef.current)?.text ?? null);
+        void finishCall();
       });
       // Transkrip kedua pihak. Giliran kandidat ditandai
       // lk.transcribed_track_id = track mikrofon kandidat sendiri; ucapan
@@ -385,6 +446,20 @@ export function AIInterviewVoiceCall({
     }
   }
 
+  /** Tutup perekam & tunggu potongan video terakhir, baru layar terima kasih. */
+  async function finishCall() {
+    const rec = recorderRef.current;
+    recorderRef.current = null;
+    setRecordingVideo(false);
+    if (rec) {
+      setSavingVideo(true);
+      await rec.stop(VIDEO_FLUSH_MS).catch(() => false);
+      setSavingVideo(false);
+    }
+    stopCamera();
+    onEnded(lastCandidateTurn(segmentsRef.current)?.text ?? null);
+  }
+
   const disownable = lastCandidateTurn(segments);
 
   async function disownHeard() {
@@ -419,8 +494,14 @@ export function AIInterviewVoiceCall({
   }
 
   function toggleCamera() {
-    if (cameraRef.current) stopCamera();
-    else void startCamera();
+    const stream = cameraRef.current;
+    if (!stream) {
+      void startCamera();
+      return;
+    }
+    const next = !cameraOn;
+    stream.getVideoTracks().forEach((t) => (t.enabled = next));
+    setCameraOn(next);
   }
 
   if (callState === "connected") {
@@ -433,9 +514,9 @@ export function AIInterviewVoiceCall({
           candidateName={candidateName}
           avatarVideoRef={videoRef}
           hasAvatarVideo={Boolean(avatarTrack)}
-          cameraStream={cameraStream}
+          cameraStream={cameraOn ? cameraStream : null}
           cameraError={cameraError}
-          recordingVideo={false}
+          recordingVideo={recordingVideo}
           agentState={agentState}
           candidateSpeaking={candidateSpeaking}
           micEnabled={micEnabled}
@@ -461,7 +542,11 @@ export function AIInterviewVoiceCall({
           <p className="text-sm text-[var(--text-muted)]">
             Ini interview video langsung dengan pewawancara AI. Pastikan mikrofon dan kamera Anda
             aktif dan Anda berada di tempat yang tenang. Selama interview, percakapan tampil
-            sebagai transkrip di samping layar. Klik tombol di bawah untuk mulai.
+            sebagai transkrip di samping layar.
+            {videoRecording
+              ? " Video dari kamera Anda direkam untuk ditinjau petugas rekrutmen (tidak dinilai AI); kamera boleh dimatikan kapan saja."
+              : " Kamera hanya tampil di layar Anda dan tidak direkam."}{" "}
+            Klik tombol di bawah untuk mulai.
           </p>
           <button className="btn w-full" onClick={checkRoom}>
             Mulai Interview
@@ -506,7 +591,11 @@ export function AIInterviewVoiceCall({
       )}
 
       {callState === "ended" && (
-        <p className="text-sm text-[var(--text-muted)]">Interview selesai, memproses hasil...</p>
+        <p className="text-sm text-[var(--text-muted)]" role="status">
+          {savingVideo
+            ? "Interview selesai. Menyimpan rekaman video... jangan tutup halaman ini."
+            : "Interview selesai, memproses hasil..."}
+        </p>
       )}
 
       {callState === "error" && (

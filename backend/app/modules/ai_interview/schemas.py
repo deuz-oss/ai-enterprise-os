@@ -242,6 +242,9 @@ class AIInterviewResponseOut(BaseModel):
     transcript_clean: str | None = None
     has_recording: bool = False
     recording_size_bytes: int | None = None
+    # Rekaman video kandidat (kamera) -- hanya untuk ditinjau manusia.
+    has_video: bool = False
+    video_size_bytes: int | None = None
     ai_score_overall: int | None
     ai_score_original: int | None = None
     ai_score_breakdown: list[dict]
@@ -348,6 +351,9 @@ class PublicInterviewSessionOut(BaseModel):
     recorded_answers: list[RecordedAnswerOut] = []
     max_attempts: int = 3
     max_answer_seconds: int = 180
+    # Persetujuan kandidat mencakup rekaman video (kamera) -> browser boleh
+    # merekam & mengunggah video selama panggilan.
+    video_recording: bool = False
 
 
 class AnswerIn(BaseModel):

@@ -6,6 +6,7 @@ import { BlacklistBadge, KpiCard } from "../components/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, formatDate } from "../api/client";
 import { RecordingPlayer, type SeekRequest } from "../components/RecordingPlayer";
+import { CandidateVideoPlayer } from "../components/CandidateVideoPlayer";
 import { AvatarImageCard, type AiInterviewSettings } from "../components/AvatarImageCard";
 
 interface Question {
@@ -76,6 +77,7 @@ interface InterviewResponse {
   /** Skor AI sebelum disesuaikan reviewer (Fase 5); null = tidak disesuaikan. */
   ai_score_original: number | null;
   ai_score_breakdown: ScoreItem[];
+  has_video?: boolean;
   ai_narrative: string | null;
   ai_model: string | null;
   review_status: "menunggu_review" | "disetujui" | "disesuaikan" | "ditolak";
@@ -1368,6 +1370,7 @@ export default function AIInterview() {
                       }
                     />
                   )}
+                  {r.has_video && !r.data_purged_at && <CandidateVideoPlayer responseId={r.id} />}
                   {r.transcript_text && (
                     <TranscriptView raw={r.transcript_text} clean={r.transcript_clean} />
                   )}

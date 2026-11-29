@@ -899,7 +899,86 @@ def test_consent_text_mentions_recording():
     # manusia) dan videonya tidak dipakai.
     assert "avatar video buatan AI" in text and "bukan manusia" in text
     assert "tidak dipakai untuk penilaian" in text
-    assert CONSENT_VERSION == "2026-10-23.1"
+    # 2026-11-29.1: kamera kandidat direkam untuk ditinjau manusia, bukan AI.
+    assert "video Anda direkam" in text and "tidak dipakai untuk penilaian AI" in text
+    assert CONSENT_VERSION == "2026-11-29.1"
+
+
+def test_video_chunks_merge_play_and_purge(client, monkeypatch):
+    """Ruang interview bergaya video call: browser mengunggah potongan video
+    kamera berurutan; staf memutar file gabungan; penarikan persetujuan
+    menghapus filenya."""
+    admin = _auth_header(client)
+    token, response_id = _voice_response(client, admin)
+    base = f"/api/v1/ai-interview/session/{token}"
+    assert client.get(base).json()["video_recording"] is True
+
+    webm = {"Content-Type": "video/webm;codecs=vp8,opus"}
+
+    def chunk(seq: int, data: bytes) -> int:
+        return client.post(f"{base}/video/chunk?seq={seq}", content=data, headers=webm).status_code
+
+    parts = [b"\x1aE\xdf\xa3header", b"cluster-2", b"cluster-3"]
+    assert chunk(0, parts[0]) == 204
+    # Unggah ulang potongan yang sudah diterima = no-op (jaringan putus).
+    assert chunk(0, parts[0]) == 204
+    skipped = client.post(f"{base}/video/chunk?seq=2", content=parts[2], headers=webm)
+    assert skipped.status_code == 409 and skipped.json()["detail"]["expected_seq"] == 1
+    wrong = client.post(
+        f"{base}/video/chunk?seq=1", content=parts[1], headers={"Content-Type": "audio/ogg"}
+    )
+    assert wrong.status_code == 422
+    assert chunk(1, parts[1]) == 204
+
+    body = client.get(f"/api/v1/ai-interview/responses/{response_id}", headers=admin).json()
+    assert body["has_video"] is True
+    assert body["video_size_bytes"] == len(parts[0]) + len(parts[1])
+
+    link = client.get(f"/api/v1/ai-interview/responses/{response_id}/video-url", headers=admin)
+    assert link.status_code == 200, link.text
+    played = client.get(link.json()["url"])
+    assert played.content == parts[0] + parts[1]
+    assert played.headers["cache-control"] == "no-store"
+
+    # Potongan terakhir tiba setelah staf memutar: ditambahkan ke file gabungan.
+    assert chunk(2, parts[2]) == 204
+    assert chunk(2, parts[2]) == 204
+    again = client.get(f"/api/v1/ai-interview/responses/{response_id}/video-url", headers=admin)
+    assert client.get(again.json()["url"]).content == b"".join(parts)
+
+    assert client.post(f"{base}/withdraw-consent").status_code == 204
+    after = client.get(f"/api/v1/ai-interview/responses/{response_id}", headers=admin).json()
+    assert after["has_video"] is False
+    assert client.get(again.json()["url"]).status_code == 404
+
+
+def test_video_chunk_requires_video_consent_and_voice_mode(client, monkeypatch):
+    from app.modules.ai_interview import service as service_module
+
+    admin = _auth_header(client)
+    # Mode teks: tidak ada ruang video call.
+    template = _create_active_template(client, admin)
+    cand = _create_candidate(client, admin, name="Tono", email="tono@example.com")
+    text_token = _invite(client, admin, template["id"], cand)["invite_token"]
+    text_session = client.get(f"/api/v1/ai-interview/session/{text_token}").json()
+    assert text_session["video_recording"] is False
+    text_chunk = client.post(
+        f"/api/v1/ai-interview/session/{text_token}/video/chunk?seq=0",
+        content=b"x",
+        headers={"Content-Type": "video/webm"},
+    )
+    assert text_chunk.status_code == 422
+
+    # Persetujuan versi lama (tanpa video): interview jalan, video ditolak.
+    token, _ = _voice_response(client, admin)
+    monkeypatch.setattr(service_module, "VIDEO_CONSENT_VERSIONS", frozenset({"versi-lain"}))
+    assert client.get(f"/api/v1/ai-interview/session/{token}").json()["video_recording"] is False
+    old = client.post(
+        f"/api/v1/ai-interview/session/{token}/video/chunk?seq=0",
+        content=b"x",
+        headers={"Content-Type": "video/webm"},
+    )
+    assert old.status_code == 403
 
 
 # ---------- Fase 3 roadmap: mode rekaman jawaban (async_recording) ----------
