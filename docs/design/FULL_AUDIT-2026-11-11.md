@@ -65,6 +65,14 @@ frontend `vitest` 117 passed; `tsc && vite build` clean.
 > fix. Not done from Phase 1: adopting `CurrencyInput` / `FormField` across
 > the remaining forms, and z-index tokens (no longer needed for dialogs,
 > which use the top layer). Phases 2–6 untouched apart from the items above.
+> **Phase 2 selesai (2026-11-29):** Run Payroll dan ganti role memakai
+> `confirmDialog` (U7, §9); tab detail Karyawan/Klien/Job Order/Talent Pool
+> dan Accounting ada di `?tab=` (U4); daftar Karyawan memakai `PageHeader`,
+> `KpiStrip`, digest & Tanya Kontrak terlipat, antrean pengajuan di bawah
+> tabel. Diukur live di 1280×720: tabel mulai di 393 px (dulu 593 px) (U3).
+> Belum: header salam di Payroll & Job Orders (keputusan desain §12 "greeting
+> on Overview only") belum diganti karena header Payroll memuat pemilih
+> periode.
 
 ---
 

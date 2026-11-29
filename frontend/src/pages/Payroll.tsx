@@ -1153,35 +1153,51 @@ export default function Payroll() {
           <button
             className="btn"
             onClick={() => {
-              const anomalySummary = [
+              const anomalies = [
                 missingBankEmployees.length > 0 && `${missingBankEmployees.length} karyawan rekening bank kosong`,
                 expiredBpjsEmployees.length > 0 && `${expiredBpjsEmployees.length} karyawan BPJS kedaluwarsa`,
                 negativeNetPaySlips.length > 0 && `${negativeNetPaySlips.length} slip net pay negatif`,
-              ]
-                .filter((v): v is string => Boolean(v))
-                .join(", ");
-              const truncatedNote = employeesTruncated
-                ? ` PERHATIAN: daftar karyawan terpotong (${(employees ?? []).length} dari ${employeesTotal}), jumlah karyawan aktif ini belum lengkap.`
-                : "";
-              const message =
-                (totalAnomalies > 0
-                  ? `Jalankan payroll ${period.month}/${period.year} untuk ${activeEmployees.length} karyawan aktif? Perhatian: ${anomalySummary}.`
-                  : `Jalankan payroll ${period.month}/${period.year} untuk ${activeEmployees.length} karyawan aktif?`) +
-                truncatedNote;
-              confirmToast(
-                message,
-                () =>
+                employeesTruncated &&
+                  `Daftar karyawan terpotong (${(employees ?? []).length} dari ${employeesTotal}), jumlah karyawan aktif di atas belum lengkap`,
+              ].filter((v): v is string => Boolean(v));
+              const clientName =
+                runType === "proyek"
+                  ? (clients ?? []).find((c) => c.id === createClientId)?.name
+                  : undefined;
+              // Audit 2026-11-11 U7: membuat run berdampak ke slip, BPJS & jurnal,
+              // jadi dikonfirmasi lewat modal, bukan toast di pojok layar.
+              confirmDialog({
+                title: `Jalankan payroll ${period.month}/${period.year}?`,
+                message:
+                  `Run ${runType === "proyek" ? `proyek${clientName ? ` untuk ${clientName}` : ""}` : "internal"} ` +
+                  `akan dibuat untuk ${activeEmployees.length} karyawan aktif dan slip gaji dihitung. ` +
+                  "Run masih draft sampai difinalisasi, jadi angka masih bisa dikoreksi.",
+                confirmLabel: "Run Payroll",
+                tone: "primary",
+                details:
+                  anomalies.length > 0 ? (
+                    <div className="text-sm">
+                      <p className="font-medium" style={{ color: "var(--warning)" }}>
+                        Perlu perhatian:
+                      </p>
+                      <ul className="mt-1 list-disc pl-5">
+                        {anomalies.map((a) => (
+                          <li key={a}>{a}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : undefined,
+                onConfirm: () =>
                   createRun.mutate({
                     year: period.year,
                     month: period.month,
                     run_type: runType,
                     ...(runType === "proyek" ? { client_id: createClientId || undefined } : {}),
                   }),
-                { confirmLabel: "Run Payroll" }
-              );
+              });
             }}
           >
-            + Run Payrol
+            + Run Payroll
           </button>
         </div>
         }

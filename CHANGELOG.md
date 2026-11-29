@@ -6,6 +6,16 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/id/1.1.0/).
 
 ## [Unreleased]
 
+### Changed — Audit 2026-11-11 Phase 2 (sisa): konfirmasi modal, tab di URL, daftar Karyawan ringkas
+
+Sumber: `docs/design/FULL_AUDIT-2026-11-11.md` §7 U3, U4, U7, §9. Frontend saja.
+
+- **Run Payroll** kini dikonfirmasi lewat `confirmDialog` (modal), bukan toast di pojok kanan atas. Dialog menyebut periode, jenis run (dan klien untuk run proyek), jumlah karyawan aktif, dan daftar anomali sebagai poin. Teks tombol "+ Run Payrol" dan "Buat Invoice dari Payrol" diseragamkan menjadi "Payroll".
+- **Ganti role pengguna** tidak lagi langsung tersimpan saat dropdown berubah: dialog menampilkan role lama → baru; mencabut role admin diberi peringatan dan tombol merah. Batal mengembalikan pilihan lama; berhasil diberi toast.
+- **Tab di URL (`?tab=`)** di detail Karyawan, Klien, Job Order, Talent Pool, dan Accounting (`lib/tabParam.ts`). Reload atau tautan yang dibagikan membuka tab yang sama; nilai tidak dikenal jatuh ke tab pertama; pergantian tab tidak menambah riwayat Back.
+- **Daftar Karyawan:** tabel kini mulai di ±390 px pada 1280×720 (dulu 593 px, di bawah lipatan). Header salam diganti `PageHeader`; empat `KpiCard` menjadi satu deret ringkas (`KpiStrip`, komponen baru); digest kepatuhan dan "Tanya Kontrak (AI)" dilipat jadi satu baris masing-masing (digest menampilkan jumlah per jenis dan terbuka otomatis dari tautan `#kepatuhan`); antrean koreksi absensi, lembur, dan cuti dipindah ke bawah tabel, jumlah yang menunggu tampil di deret KPI sebagai tautan.
+- Tombol "Tutup" form karyawan baru memakai gaya sekunder (U6).
+
 ### Changed — Kolom rupiah di Rate Configuration & tautan Overview mengikuti izin
 
 Lanjutan audit 2026-11-11. Frontend saja.

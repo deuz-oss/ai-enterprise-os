@@ -9,6 +9,7 @@ export {
 export { Card } from "./Card";
 export { ProgressStep } from "./ProgressStep";
 export { KpiCard } from "./KpiCard";
+export { KpiStrip, type KpiStripItem } from "./KpiStrip";
 export { StatusPill } from "./StatusPill";
 export { HeaderCanvas, type DateRangeOption } from "./HeaderCanvas";
 export { DonutChart, type DonutSlice } from "./DonutChart";

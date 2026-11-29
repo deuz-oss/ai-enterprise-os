@@ -63,15 +63,38 @@ export function ComplianceDigestCard() {
   if (!data) return null;
   const total = data.counts.contracts_ending + data.counts.contracts_lapsed + data.counts.bpjs_missing;
   return (
-    <section id="kepatuhan" className="card space-y-2" aria-labelledby="kepatuhan-title">
-      <h2 id="kepatuhan-title" className="flex items-center gap-2 font-semibold" style={{ color: "var(--text)" }}>
+    // Audit 2026-11-11 U3: dilipat jadi satu baris berisi jumlah per jenis,
+    // supaya tabel karyawan terlihat tanpa menggulir. Terbuka otomatis bila
+    // datang dari tautan notifikasi (#kepatuhan).
+    <details id="kepatuhan" className="card py-2.5" open={hash === "#kepatuhan"}>
+      <summary
+        id="kepatuhan-title"
+        className="flex cursor-pointer flex-wrap items-center gap-2 font-semibold"
+        style={{ color: "var(--text)" }}
+      >
         {total ? (
           <ShieldAlert className="h-4 w-4 text-amber-600" aria-hidden="true" />
         ) : (
           <CheckCircle2 className="h-4 w-4 text-emerald-600" aria-hidden="true" />
         )}
         Kepatuhan minggu ini <span className="text-xs font-normal" style={{ color: "var(--th-color)" }}>({data.week})</span>
-      </h2>
+        {total === 0 ? (
+          <span className="text-xs font-normal" style={{ color: "var(--th-color)" }}>· semua beres</span>
+        ) : (
+          <span className="flex flex-wrap gap-1.5 text-xs font-normal">
+            {data.counts.contracts_lapsed > 0 && (
+              <span className="pill p-red">{data.counts.contracts_lapsed} kontrak lewat</span>
+            )}
+            {data.counts.contracts_ending > 0 && (
+              <span className="pill p-yellow">{data.counts.contracts_ending} kontrak ≤ 30 hari</span>
+            )}
+            {data.counts.bpjs_missing > 0 && (
+              <span className="pill p-orange">{data.counts.bpjs_missing} BPJS belum lengkap</span>
+            )}
+          </span>
+        )}
+      </summary>
+      <div className="mt-2 space-y-2">
       {total === 0 ? (
         <p className="text-sm" style={{ color: "var(--th-color)" }}>
           Semua beres: tidak ada kontrak yang segera berakhir atau lewat, dan BPJS karyawan aktif lengkap.
@@ -106,6 +129,7 @@ export function ComplianceDigestCard() {
           </Section>
         </>
       )}
-    </section>
+      </div>
+    </details>
   );
 }

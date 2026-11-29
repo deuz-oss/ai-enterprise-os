@@ -43,6 +43,7 @@ import {
 } from "../components/ui";
 import { CalloutBlock, PageHeader, PropertiesPanel, PropertyRow, initials } from "../components/workspace";
 import type { JobOrder } from "./JobOrders";
+import { useTabParam } from "../lib/tabParam";
 
 /** Detail Job Order (Fase 21 item 3) — rumah baru untuk unifikasi "satu
  * tombol Jadwalkan Interview" yang bercabang ke sistem human (InterviewSchedule,
@@ -167,6 +168,8 @@ function allStatusOptions(requiresOjt: boolean) {
   ];
 }
 
+const JO_TABS = ["info", "dokumen", "candidates"] as const;
+
 export default function JobOrderDetail() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
@@ -175,7 +178,7 @@ export default function JobOrderDetail() {
   const [docTemplateId, setDocTemplateId] = useState("");
   // Archetype C (Detail/Profile) -- tab horizontal menggantikan seksi yang
   // sebelumnya ditumpuk vertikal, tanpa mengubah logic/section-nya sendiri.
-  const [tab, setTab] = useState<"info" | "dokumen" | "candidates">("info");
+  const [tab, setTab] = useTabParam(JO_TABS, "info");
   // Tab "Candidates" (Kanban §1.8, pindahan dari Candidates.tsx 2026-09-06):
   // klik kartu Placement -> panel detail lebar penuh di bawah board (bukan
   // expand sempit di dalam kolom), pola sama seperti Leads.tsx.

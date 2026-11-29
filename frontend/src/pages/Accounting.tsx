@@ -15,6 +15,7 @@ import {
   type Column,
 } from "../components/ui";
 import AccountingAi from "./AccountingAi";
+import { useTabParam } from "../lib/tabParam";
 
 interface AccountRow {
   id: string;
@@ -69,11 +70,12 @@ const GROUP_LABELS: Record<string, string> = {
   pendapatan_lain: "Pendapatan Lain",
 };
 
-type Tab = "jurnal" | "coa" | "periode" | "ai" | "aging" | "assets" | "purchases" | "cashbank";
+const TABS = ["jurnal", "coa", "periode", "ai", "aging", "assets", "purchases", "cashbank"] as const;
+type Tab = (typeof TABS)[number];
 
 export default function Accounting() {
   const qc = useQueryClient();
-  const [tab, setTab] = useState<Tab>("jurnal");
+  const [tab, setTab] = useTabParam<Tab>(TABS, "jurnal");
   const [year, setYear] = useState(() => new Date().getFullYear());
   const [lines, setLines] = useState<LineIn[]>([
     { account_code: "1-1100", debit: 0, credit: 0, client_dim_id: null },

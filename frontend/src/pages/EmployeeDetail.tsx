@@ -22,6 +22,7 @@ import {
   QueryState,
 } from "../components/ui";
 import type { EmployeeRow } from "./Employees";
+import { useTabParam } from "../lib/tabParam";
 
 /** Halaman detail karyawan (`/employees/:id`) -- konsolidasi 11 seksi yang
  * dulu jadi satu blok scroll panjang di bawah baris terpilih di
@@ -232,15 +233,17 @@ const WARNING_LETTER_LABELS: Record<string, string> = {
 
 const MOVEMENT_TYPES = ["mutasi", "promosi", "demosi", "lainnya"];
 
-type TabKey =
-  | "ringkasan"
-  | "kontrak"
-  | "dokumen"
-  | "payroll"
-  | "absensi"
-  | "riwayat"
-  | "bpjs-asuransi"
-  | "cuti-akun";
+const TAB_KEYS = [
+  "ringkasan",
+  "kontrak",
+  "dokumen",
+  "payroll",
+  "absensi",
+  "riwayat",
+  "bpjs-asuransi",
+  "cuti-akun",
+] as const;
+type TabKey = (typeof TAB_KEYS)[number];
 
 /** Baris properti dengan mode lihat/edit terpisah (audit UI/UX 2026-09-12:
  * field ini dulu selalu tampil sebagai form siap-ketik, terasa "selalu
@@ -339,7 +342,7 @@ interface AttendanceSummaryRow {
 export default function EmployeeDetail() {
   const { id } = useParams<{ id: string }>();
   const qc = useQueryClient();
-  const [tab, setTab] = useState<TabKey>("ringkasan");
+  const [tab, setTab] = useTabParam<TabKey>(TAB_KEYS, "ringkasan");
   type SummaryEditKey =
     | "email"
     | "salary"

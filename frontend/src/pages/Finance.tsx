@@ -638,7 +638,7 @@ export default function Finance() {
             <CurrencyInput name="fee_amount" aria-label="Fee management (rupiah)" block />
           </label>
           <button type="submit" disabled={generateInvoice.isPending} className="btn sm:col-span-4">
-            Buat Invoice dari Payrol
+            Buat Invoice dari Payroll
           </button>
         </form>
       )}
