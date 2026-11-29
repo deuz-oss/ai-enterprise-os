@@ -51,6 +51,10 @@ class AIInterviewTemplate(TenantMixin, Base):
     )
     title: Mapped[str] = mapped_column(String(255))
     objective: Mapped[str | None] = mapped_column(Text)
+    # Info posisi yang BOLEH disampaikan pewawancara AI saat sesi tanya-jawab
+    # kandidat di akhir interview suara (lokasi, sistem kerja, kisaran gaji,
+    # tahapan seleksi). Di luar info ini agen memakai jawaban baku.
+    candidate_info: Mapped[str | None] = mapped_column(Text)
     mode: Mapped[AIInterviewMode] = mapped_column(
         Enum(AIInterviewMode, native_enum=False, length=20), default=AIInterviewMode.async_text
     )
@@ -151,6 +155,16 @@ class AIInterviewResponse(TenantMixin, Base):
     # lain saat retensi/penarikan persetujuan (`_purge_content`).
     recording_object_key: Mapped[str | None] = mapped_column(String(500))
     recording_size_bytes: Mapped[int | None] = mapped_column(Integer)
+    # Rekaman video kandidat (kamera + suara dari browser kandidat, sejak
+    # persetujuan 2026-11-29.1). Diunggah per potongan selama panggilan
+    # (`video_parts_json` = daftar object key potongan, urut) supaya
+    # rekaman tidak hilang bila tab ditutup; digabung jadi `video_object_key`
+    # saat pertama kali diputar staf. HANYA untuk ditinjau manusia -- tidak
+    # pernah masuk penilaian AI. Dihapus bersama isi lain (`_purge_content`).
+    video_object_key: Mapped[str | None] = mapped_column(String(500))
+    video_parts_json: Mapped[str | None] = mapped_column(Text)
+    video_size_bytes: Mapped[int | None] = mapped_column(Integer)
+    video_mime: Mapped[str | None] = mapped_column(String(40))
 
     ai_score_overall: Mapped[int | None] = mapped_column(Integer)
     # Fase 5 roadmap: skor AI sebelum disesuaikan reviewer (NULL = tidak
@@ -209,6 +223,30 @@ class AIInterviewResponse(TenantMixin, Base):
         return self.recording_object_key is not None
 
     @property
+    def transcript_offsets(self) -> list[float | None]:
+        """Detik mulai tiap baris `transcript_text` di rekaman sesi (None =
+        tanpa waktu, mis. baris penanda)."""
+        try:
+            data = json.loads(self.transcript_offsets_json) if self.transcript_offsets_json else []
+        except (TypeError, ValueError):
+            return []
+        if not isinstance(data, list):
+            return []
+        return [float(x) if isinstance(x, int | float) else None for x in data]
+
+    @property
+    def video_parts(self) -> list[str]:
+        try:
+            data = json.loads(self.video_parts_json) if self.video_parts_json else []
+        except (TypeError, ValueError):
+            return []
+        return [str(k) for k in data] if isinstance(data, list) else []
+
+    @property
+    def has_video(self) -> bool:
+        return self.video_object_key is not None or bool(self.video_parts)
+
+    @property
     def ai_score_breakdown(self) -> list[dict]:
         try:
             data = json.loads(self.ai_score_breakdown_json) if self.ai_score_breakdown_json else []
@@ -231,6 +269,10 @@ class AIInterviewSettings(TenantMixin, Base):
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     retention_days: Mapped[int] = mapped_column(Integer, default=180)
+    # Nama persona pewawancara AI ("Halo, saya Sari, pewawancara AI ...").
+    # NULL = nama bawaan (service.DEFAULT_INTERVIEWER_NAME). Selalu disebut
+    # sebagai pewawancara AI -- nama tidak boleh membuatnya tampak manusia.
+    interviewer_name: Mapped[str | None] = mapped_column(String(40), nullable=True)
     avatar_image_key: Mapped[str | None] = mapped_column(String(500), nullable=True)
     avatar_image_updated_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True

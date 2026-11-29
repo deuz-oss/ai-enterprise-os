@@ -527,6 +527,77 @@ def test_voice_context_includes_criterion_keys_unlike_public_session(client, mon
     assert "criterion_keys" not in session.json()["questions"][0]
 
 
+def test_interviewer_persona_name_reaches_session_and_agent(client, monkeypatch):
+    """Ruang interview bergaya video call: pewawancara AI punya nama persona
+    (pengaturan tenant), menyapa kandidat dengan nama depannya."""
+    admin = _auth_header(client)
+    template = _create_active_template(client, admin, mode="realtime_voice")
+    cand_id = _create_candidate(client, admin, name="Budi Santoso", email="bs@example.com")
+    token = _invite(client, admin, template["id"], cand_id)["invite_token"]
+
+    session = client.get(f"/api/v1/ai-interview/session/{token}").json()
+    assert session["interviewer_name"] == "Sari" and session["candidate_name"] == "Budi"
+
+    settings = client.get("/api/v1/ai-interview/settings", headers=admin).json()
+    assert settings["interviewer_name"] is None and settings["default_interviewer_name"] == "Sari"
+    updated = client.put(
+        "/api/v1/ai-interview/settings", json={"interviewer_name": "  Raka  "}, headers=admin
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["interviewer_name"] == "Raka"
+    assert updated.json()["retention_days"] == settings["retention_days"]  # tidak tersentuh
+    too_short = client.put(
+        "/api/v1/ai-interview/settings", json={"interviewer_name": "R"}, headers=admin
+    )
+    assert too_short.status_code == 422
+
+    ctx = client.get(
+        f"/api/v1/ai-interview/session/{token}/voice/context",
+        headers=_agent_headers(monkeypatch, token),
+    ).json()
+    assert ctx["interviewer_name"] == "Raka" and ctx["candidate_first_name"] == "Budi"
+
+    # String kosong = kembali ke nama bawaan.
+    client.put("/api/v1/ai-interview/settings", json={"interviewer_name": ""}, headers=admin)
+    assert client.get(f"/api/v1/ai-interview/session/{token}").json()["interviewer_name"] == "Sari"
+
+
+def test_candidate_info_reaches_agent_and_qa_answers_are_not_evidence(client, monkeypatch):
+    """Sesi tanya-jawab kandidat: info posisi dari template dikirim ke agen;
+    ucapan setelah penanda tanya-jawab tidak dikaitkan ke pertanyaan mana pun."""
+    from app.modules.ai_interview.service import locate_in_transcript
+
+    admin = _auth_header(client)
+    template = _create_active_template(
+        client, admin, mode="realtime_voice", candidate_info="Gaji Rp6-8 juta, hybrid."
+    )
+    assert template["candidate_info"] == "Gaji Rp6-8 juta, hybrid."
+    dup = client.post(f"/api/v1/ai-interview/templates/{template['id']}/duplicate", headers=admin)
+    assert dup.json()["candidate_info"] == "Gaji Rp6-8 juta, hybrid."
+    cand = _create_candidate(client, admin, name="Dewi", email="dewi@example.com")
+    token = _invite(client, admin, template["id"], cand)["invite_token"]
+    ctx = client.get(
+        f"/api/v1/ai-interview/session/{token}/voice/context",
+        headers=_agent_headers(monkeypatch, token),
+    ).json()
+    assert ctx["candidate_info"] == "Gaji Rp6-8 juta, hybrid."
+    # Info posisi bukan untuk halaman kandidat sebelum interview.
+    assert "candidate_info" not in client.get(f"/api/v1/ai-interview/session/{token}").json()
+
+    transcript = "\n".join(
+        [
+            "## Pertanyaan 1: Ceritakan pengalaman Anda.",
+            "Kandidat: saya mengelola tim gudang",
+            "## Sesi tanya jawab kandidat",
+            "Kandidat: berapa kisaran gaji untuk tim gudang",
+        ]
+    )
+    ref = locate_in_transcript(
+        "berapa kisaran gaji", transcript, [None, 1.0, None, 9.0], [{"id": "q1", "order": 1}]
+    )
+    assert ref["question_id"] is None and ref["start"] == 9.0
+
+
 def test_voice_complete_scores_transcript_and_reaches_review_gate(client, monkeypatch):
     import app.core.llm as llm_module
 
@@ -899,7 +970,86 @@ def test_consent_text_mentions_recording():
     # manusia) dan videonya tidak dipakai.
     assert "avatar video buatan AI" in text and "bukan manusia" in text
     assert "tidak dipakai untuk penilaian" in text
-    assert CONSENT_VERSION == "2026-10-23.1"
+    # 2026-11-29.1: kamera kandidat direkam untuk ditinjau manusia, bukan AI.
+    assert "video Anda direkam" in text and "tidak dipakai untuk penilaian AI" in text
+    assert CONSENT_VERSION == "2026-11-29.1"
+
+
+def test_video_chunks_merge_play_and_purge(client, monkeypatch):
+    """Ruang interview bergaya video call: browser mengunggah potongan video
+    kamera berurutan; staf memutar file gabungan; penarikan persetujuan
+    menghapus filenya."""
+    admin = _auth_header(client)
+    token, response_id = _voice_response(client, admin)
+    base = f"/api/v1/ai-interview/session/{token}"
+    assert client.get(base).json()["video_recording"] is True
+
+    webm = {"Content-Type": "video/webm;codecs=vp8,opus"}
+
+    def chunk(seq: int, data: bytes) -> int:
+        return client.post(f"{base}/video/chunk?seq={seq}", content=data, headers=webm).status_code
+
+    parts = [b"\x1aE\xdf\xa3header", b"cluster-2", b"cluster-3"]
+    assert chunk(0, parts[0]) == 204
+    # Unggah ulang potongan yang sudah diterima = no-op (jaringan putus).
+    assert chunk(0, parts[0]) == 204
+    skipped = client.post(f"{base}/video/chunk?seq=2", content=parts[2], headers=webm)
+    assert skipped.status_code == 409 and skipped.json()["detail"]["expected_seq"] == 1
+    wrong = client.post(
+        f"{base}/video/chunk?seq=1", content=parts[1], headers={"Content-Type": "audio/ogg"}
+    )
+    assert wrong.status_code == 422
+    assert chunk(1, parts[1]) == 204
+
+    body = client.get(f"/api/v1/ai-interview/responses/{response_id}", headers=admin).json()
+    assert body["has_video"] is True
+    assert body["video_size_bytes"] == len(parts[0]) + len(parts[1])
+
+    link = client.get(f"/api/v1/ai-interview/responses/{response_id}/video-url", headers=admin)
+    assert link.status_code == 200, link.text
+    played = client.get(link.json()["url"])
+    assert played.content == parts[0] + parts[1]
+    assert played.headers["cache-control"] == "no-store"
+
+    # Potongan terakhir tiba setelah staf memutar: ditambahkan ke file gabungan.
+    assert chunk(2, parts[2]) == 204
+    assert chunk(2, parts[2]) == 204
+    again = client.get(f"/api/v1/ai-interview/responses/{response_id}/video-url", headers=admin)
+    assert client.get(again.json()["url"]).content == b"".join(parts)
+
+    assert client.post(f"{base}/withdraw-consent").status_code == 204
+    after = client.get(f"/api/v1/ai-interview/responses/{response_id}", headers=admin).json()
+    assert after["has_video"] is False
+    assert client.get(again.json()["url"]).status_code == 404
+
+
+def test_video_chunk_requires_video_consent_and_voice_mode(client, monkeypatch):
+    from app.modules.ai_interview import service as service_module
+
+    admin = _auth_header(client)
+    # Mode teks: tidak ada ruang video call.
+    template = _create_active_template(client, admin)
+    cand = _create_candidate(client, admin, name="Tono", email="tono@example.com")
+    text_token = _invite(client, admin, template["id"], cand)["invite_token"]
+    text_session = client.get(f"/api/v1/ai-interview/session/{text_token}").json()
+    assert text_session["video_recording"] is False
+    text_chunk = client.post(
+        f"/api/v1/ai-interview/session/{text_token}/video/chunk?seq=0",
+        content=b"x",
+        headers={"Content-Type": "video/webm"},
+    )
+    assert text_chunk.status_code == 422
+
+    # Persetujuan versi lama (tanpa video): interview jalan, video ditolak.
+    token, _ = _voice_response(client, admin)
+    monkeypatch.setattr(service_module, "VIDEO_CONSENT_VERSIONS", frozenset({"versi-lain"}))
+    assert client.get(f"/api/v1/ai-interview/session/{token}").json()["video_recording"] is False
+    old = client.post(
+        f"/api/v1/ai-interview/session/{token}/video/chunk?seq=0",
+        content=b"x",
+        headers={"Content-Type": "video/webm"},
+    )
+    assert old.status_code == 403
 
 
 # ---------- Fase 3 roadmap: mode rekaman jawaban (async_recording) ----------
@@ -1837,6 +1987,10 @@ def test_voice_evidence_links_to_session_recording_and_rescoring_uses_transcript
         "start": 12.75,
         "source": "session",
     }
+    # Laporan: transkrip bertimestamp -- satu offset per baris transkrip.
+    assert detail["transcript_offsets"] == [
+        float(x) if x is not None else None for x in _VOICE_OFFSETS
+    ]
     first_overall = detail["ai_score_overall"]
     assert first_overall is not None
 

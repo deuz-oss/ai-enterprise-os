@@ -163,7 +163,12 @@ class InterviewAgent(Agent):
     def __init__(self, *, token: str, context: dict) -> None:
         super().__init__(instructions=build_instructions(context))
         self._token = token
-        self.flow = InterviewFlow(questions=list(context.get("questions") or []))
+        self.flow = InterviewFlow(
+            questions=list(context.get("questions") or []),
+            interviewer_name=(context.get("interviewer_name") or "").strip() or "Sari",
+            candidate_first_name=(context.get("candidate_first_name") or "").strip(),
+            position=(context.get("position") or "").strip(),
+        )
         self.submitted = False
         # Waktu mulai bicara per item + awal rekaman -> offset per baris
         # transkrip, untuk "dengar bukti" di halaman review.
@@ -226,8 +231,9 @@ class InterviewAgent(Agent):
     async def end_interview(
         self, context: RunContext, candidate_requested_stop: bool = False
     ) -> str:
-        """Panggil SETELAH semua pertanyaan diajukan (next_question menyatakan
-        selesai) -- menandai percakapan selesai, memicu penilaian, lalu
+        """Panggil SETELAH semua pertanyaan diajukan DAN kandidat sudah
+        ditawari bertanya (sesi tanya jawab dari next_question) dan tidak punya
+        pertanyaan lagi -- menandai percakapan selesai, memicu penilaian, lalu
         mengucapkan penutup yang diberikan tool ini. `candidate_requested_stop=true`
         hanya bila kandidat sendiri minta berhenti di tengah jalan."""
         refusal = self.flow.end_refusal(candidate_requested_stop, self._user_turns())

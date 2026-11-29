@@ -176,6 +176,7 @@ class AIInterviewTemplateCreate(BaseModel):
     job_order_id: UUID | None = None
     title: str
     objective: str | None = None
+    candidate_info: str | None = Field(default=None, max_length=4000)
     mode: AIInterviewMode = AIInterviewMode.async_text
     questions: list[InterviewQuestionIn] = []
     criteria: list[InterviewCriterionIn] = []
@@ -186,6 +187,7 @@ class AIInterviewTemplateUpdate(BaseModel):
     job_order_id: UUID | None = None
     title: str | None = None
     objective: str | None = None
+    candidate_info: str | None = Field(default=None, max_length=4000)
     mode: AIInterviewMode | None = None
     status: AIInterviewTemplateStatus | None = None
     questions: list[InterviewQuestionIn] | None = None
@@ -200,6 +202,7 @@ class AIInterviewTemplateOut(BaseModel):
     job_order_id: UUID | None
     title: str
     objective: str | None
+    candidate_info: str | None = None
     mode: AIInterviewMode
     status: AIInterviewTemplateStatus
     questions: list[InterviewQuestionBase]
@@ -240,8 +243,13 @@ class AIInterviewResponseOut(BaseModel):
     answers: list[dict]
     transcript_text: str | None
     transcript_clean: str | None = None
+    # Laporan: transkrip bertimestamp (detik per baris transcript_text).
+    transcript_offsets: list[float | None] = []
     has_recording: bool = False
     recording_size_bytes: int | None = None
+    # Rekaman video kandidat (kamera) -- hanya untuk ditinjau manusia.
+    has_video: bool = False
+    video_size_bytes: int | None = None
     ai_score_overall: int | None
     ai_score_original: int | None = None
     ai_score_breakdown: list[dict]
@@ -348,6 +356,12 @@ class PublicInterviewSessionOut(BaseModel):
     recorded_answers: list[RecordedAnswerOut] = []
     max_attempts: int = 3
     max_answer_seconds: int = 180
+    # Persetujuan kandidat mencakup rekaman video (kamera) -> browser boleh
+    # merekam & mengunggah video selama panggilan.
+    video_recording: bool = False
+    # Ruang interview: label tile pewawancara & kandidat.
+    interviewer_name: str = "Sari"
+    candidate_name: str = ""
 
 
 class AnswerIn(BaseModel):
@@ -384,6 +398,13 @@ class VoiceContextOut(BaseModel):
 
     title: str
     objective: str | None
+    # Persona: agen memperkenalkan diri dengan nama ini, menyapa kandidat
+    # dengan nama depannya, dan menyebut posisi yang diwawancarai.
+    interviewer_name: str = "Sari"
+    candidate_first_name: str = ""
+    position: str | None = None
+    # Sesi tanya-jawab kandidat: satu-satunya info posisi yang boleh dijawab.
+    candidate_info: str | None = None
     questions: list[VoiceContextQuestionOut]
     criteria: list[InterviewCriterionBase]
     # Fase 4: aturan bawaan (terkunci & default) lalu pedoman template.
@@ -421,6 +442,9 @@ class AIInterviewSettingsOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     retention_days: int
+    # NULL = nama bawaan (`default_interviewer_name`).
+    interviewer_name: str | None = None
+    default_interviewer_name: str = "Sari"
     # Foto avatar pewawancara AI milik tenant. Bytes-nya lewat
     # GET /settings/avatar-image (bukan URL storage) -- object key tidak dibuka.
     has_avatar_image: bool = False
@@ -430,7 +454,9 @@ class AIInterviewSettingsOut(BaseModel):
 class AIInterviewSettingsUpdate(BaseModel):
     # 30 hari minimum supaya proses review sempat selesai; 2 tahun maksimum
     # supaya "disimpan sepanjang diperlukan" (UU PDP) tidak jadi selamanya.
-    retention_days: int = Field(ge=30, le=730)
+    retention_days: int | None = Field(default=None, ge=30, le=730)
+    # Nama persona pewawancara AI; string kosong = kembali ke nama bawaan.
+    interviewer_name: str | None = Field(default=None, max_length=40)
 
 
 class CalibrationOut(BaseModel):

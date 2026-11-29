@@ -182,6 +182,16 @@ def get_recording_url(
     )
 
 
+@router.get("/responses/{response_id}/video-url", response_model=RecordingUrlOut)
+def get_video_url(response_id: str, db: Session = Depends(get_db), user=Depends(get_current_user)):
+    """Link putar rekaman video kandidat (kedaluwarsa 15 menit, akses diaudit)."""
+    return RecordingUrlOut(
+        url=service.video_url(db, user, response_id),
+        expires_in_seconds=service.RECORDING_URL_TTL_SECONDS,
+        channels=[],
+    )
+
+
 @router.get(
     "/responses/{response_id}/answers/{question_id}/audio-url", response_model=RecordingUrlOut
 )
@@ -300,7 +310,8 @@ public_router = APIRouter(prefix="/ai-interview/session", tags=["ai-interview-pu
 # Kunci = token + IP, bukan IP saja: beberapa kandidat dari satu jaringan
 # kantor (IP publik sama) dulu saling menghabiskan jatah. Token 256-bit tidak
 # bisa ditebak, jadi batas ini soal kewajaran beban, bukan anti-brute-force.
-_RATE_LIMITS = {"read": 1200, "write": 60}
+# "video": potongan rekaman kamera tiap ~10 detik (±360/jam per sesi).
+_RATE_LIMITS = {"read": 1200, "write": 60, "video": 1200}
 _SESSION_RATE_WINDOW_SEC = 3600
 
 
@@ -444,6 +455,21 @@ async def upload_voice_recording(
     data = await _read_body_capped(request, service.MAX_RECORDING_BYTES)
     service.upload_voice_recording(
         db, token, data=data, content_type=request.headers.get("content-type", "")
+    )
+
+
+@public_router.post("/{token}/video/chunk", status_code=status.HTTP_204_NO_CONTENT)
+async def upload_video_chunk(
+    token: str,
+    request: Request,
+    seq: int = Query(ge=0, le=100_000),
+    db: Session = Depends(get_db),
+):
+    """Kandidat: potongan rekaman video kamera ke-`seq` (body = bytes mentah)."""
+    _check_rate_limit(db, token, "video")
+    data = await _read_body_capped(request, service.MAX_VIDEO_CHUNK_BYTES)
+    service.upload_video_chunk(
+        db, token, seq=seq, data=data, content_type=request.headers.get("content-type", "")
     )
 
 

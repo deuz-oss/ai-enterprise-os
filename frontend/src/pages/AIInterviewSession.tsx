@@ -43,6 +43,10 @@ interface PublicSession {
   }[];
   max_attempts: number;
   max_answer_seconds: number;
+  /** Persetujuan mencakup rekaman video kamera (versi 2026-11-29.1). */
+  video_recording?: boolean;
+  interviewer_name?: string;
+  candidate_name?: string;
 }
 
 function Shell({ children }: { children: React.ReactNode }) {
@@ -316,6 +320,10 @@ export default function AIInterviewSession() {
       ) : data.mode === "realtime_voice" ? (
         <AIInterviewVoiceCall
           token={token!}
+          title={data.title}
+          videoRecording={Boolean(data.video_recording)}
+          interviewerName={data.interviewer_name || undefined}
+          candidateName={data.candidate_name || undefined}
           onEnded={(heard) => {
             setLastHeard(heard);
             setSubmitted(true);
