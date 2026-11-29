@@ -25,6 +25,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
+from app.core.money import ZERO, to_money
 from app.core.tenancy import get_tenant, set_tenant
 from app.modules.billing.models import (
     AUTO_RELOAD_AMOUNT_IDR,
@@ -124,8 +125,8 @@ def maybe_enqueue(
     pm = _eligible_method(db, account)
     if pm is None:
         return None
-    remaining = (cycle.remaining if cycle else 0.0) + float(account.balance)
-    if Decimal(str(remaining)) >= Decimal(str(account.auto_reload_threshold)):
+    remaining = (cycle.remaining if cycle else ZERO) + to_money(account.balance)
+    if remaining >= to_money(account.auto_reload_threshold):
         return None
     return _enqueue(db, tenant_id, account, pm)
 
@@ -285,7 +286,7 @@ def run_for_tenant(db: Session, tenant_id: UUID) -> int:
     pm = _eligible_method(db, account)
     if pm is not None:
         remaining = total_remaining(db, tenant_id)
-        if Decimal(str(remaining)) < Decimal(str(account.auto_reload_threshold)):
+        if remaining < to_money(account.auto_reload_threshold):
             charge = _enqueue(db, tenant_id, account, pm)
             if charge is not None:
                 charge_id = charge.id

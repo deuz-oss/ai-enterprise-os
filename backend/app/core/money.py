@@ -43,6 +43,17 @@ def round_rupiah(value: Any) -> Decimal:
     return to_decimal(value).quantize(_RUPIAH, rounding=ROUND_HALF_UP)
 
 
+_SEN = Decimal("0.01")
+
+
+def to_money(value: Any) -> Decimal:
+    """Decimal 2 desimal (sen), setengah ke atas -- presisi kolom
+    `Numeric(14, 2)`. Dipakai saldo wallet/ledger billing, yang boleh
+    memuat pecahan rupiah (biaya AI per token), jadi tidak dibulatkan ke
+    rupiah penuh seperti `round_rupiah`."""
+    return to_decimal(value).quantize(_SEN, rounding=ROUND_HALF_UP)
+
+
 def rupiah_int(value: Any) -> int:
     return int(round_rupiah(value))
 
