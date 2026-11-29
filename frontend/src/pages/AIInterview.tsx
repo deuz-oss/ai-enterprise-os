@@ -1001,7 +1001,8 @@ export default function AIInterview() {
               saja. Jawaban, transkrip, dan hasil AI dihapus otomatis{" "}
               <b className="text-[var(--text)]">{interviewSettings?.retention_days ?? 180} hari</b>{" "}
               setelah interview dikirim. AI hanya menilai isi jawaban, tidak menilai emosi, nada
-              suara, aksen, atau cara bicara.
+              suara, aksen, wajah, atau cara bicara. Rekaman video kandidat hanya untuk ditinjau
+              petugas.
             </p>
           </div>
         </div>
