@@ -6,6 +6,22 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/id/1.1.0/).
 
 ## [Unreleased]
 
+### Added — Audit 2026-11-11 Phase 3-6 (lanjutan): pencarian server, aksi massal, Payroll mobile, wallet Decimal, Xendit, AI gaji & absensi
+
+Sumber: `docs/design/FULL_AUDIT-2026-11-11.md` §8, §10, C10, Top-20 #8, §15 #3 dan #4.
+
+- **Pencarian server-side (`q`)** pada jurnal (keterangan/referensi), invoice (no. invoice/faktur, nama klien), absensi (nama/NIK), placement (kandidat/job order), quotation & agreement (nama perusahaan lead). `%` dan `_` dicari sebagai karakter biasa; total `X-Total-Count` dihitung sesudah filter. Kotak cari di Daftar Jurnal dan tabel invoice. Test: `tests/test_server_search.py`.
+- **Aksi massal di `DataTable`** (`bulkActions`): kotak centang, pilih semua baris yang lolos filter, bilah "n dipilih" dengan Unduh CSV terpilih. Dipakai di daftar Karyawan (ekspor), antrean koreksi absensi/lembur/cuti (Setujui terpilih; tolak tetap satu per satu karena butuh alasan), dan invoice (Tandai lunas terpilih, konfirmasi dengan mengetik jumlah). Dijalankan berurutan lewat endpoint per baris yang sama.
+- **Payroll per langkah di layar sempit:** di bawah `md`, `/payroll` dibagi Siapkan → Run → Slip → Laporan (`?langkah=`), dengan tombol Kembali/Lanjut; desktop tidak berubah. Aksi header (`HeaderCanvas`) kini boleh membungkus baris; di 390 px tombol + Run Payroll dulu terpotong di luar layar.
+- **Saldo wallet & ledger billing dalam `Decimal`** (C10, bagian sisa): kolom `Mapped[Decimal]`, aritmetika `to_money` (2 desimal, setengah ke atas). Tanpa migrasi (kolom tetap `Numeric(14,2)`). Test: `tests/test_billing_decimal.py`.
+- **Verifikasi Xendit terhadap dokumen publik** (tanpa akun): hasil di `docs/03-architecture/xendit-verifikasi-2026-11.md`. Adapter masih memakai Payments API v2 yang digantikan v3; migrasi butuh sandbox. Perubahan yang didukung dokumen: header `api-version` dan `idempotency-key` di Customers, `business_name` maks 50, nama event webhook v3 diterima, tampilan kartu v3, id charge `payment_request_id`. Test kontrak tanpa jaringan: `tests/test_xendit_contract.py`.
+- **Tinjauan dampak perubahan gaji** (§15 #4): `POST /employees/{id}/salary-impact` menghitung gaji, PPh 21 TER, BPJS dua sisi, admin bank, take-home, dan biaya perusahaan sebelum/sesudah dengan mesin slip yang sama, plus temuan (penurunan, lonjakan, tarif TER, batas upah BPJS, slip belum final yang masih memakai gaji lama). Ditampilkan di dialog konfirmasi gaji. Ringkasan AI opsional dan berlabel.
+- **Triase impor absensi** (§15 #3): `POST /attendance/import/preview` memeriksa CSV tanpa menulis (duplikat, jam mustahil, lembur berlebih, tanggal masa depan, karyawan tidak aktif/di luar masa kerja, menimpa absensi mobile/ESS). Halaman Absensi: Periksa File → Terapkan.
+
+### Fixed
+
+- Impor absensi dengan dua baris karyawan+tanggal yang sama dalam satu file dulu gagal 500 (dua record baru bentrok di `uq_attendance_record_day`); kini baris terakhir menang.
+
 ### Added — Audit 2026-11-11 Phase 6 (sebagian): "kenapa ditolak?" & asisten tutup buku
 
 Sumber: `docs/design/FULL_AUDIT-2026-11-11.md` §15 #1 dan #2. Deterministik, tanpa LLM.

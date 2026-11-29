@@ -76,6 +76,11 @@ def _pct(new: Decimal, old: Decimal) -> float | None:
     return float(((new - old) / abs(old) * 100).quantize(Decimal("0.1")))
 
 
+def _pct_id(rate: Decimal) -> str:
+    """0.0125 -> '1,25%' (koma desimal Indonesia)."""
+    return f"{float(rate * 100):.2f}".replace(".", ",") + "%"
+
+
 def _pending_slip_periods(db: Session, employee: Employee) -> list[str]:
     """Run yang BELUM final tapi sudah punya slip karyawan ini: slip itu tidak
     ikut berubah sampai dibuat ulang."""
@@ -120,8 +125,8 @@ def salary_change_impact(
         add(
             "info",
             "Tarif efektif PPh 21 TER (kategori "
-            f"{after['ter_category']}) berubah dari {float(before['pph21_rate'] * 100):.2f}% "
-            f"ke {float(after['pph21_rate'] * 100):.2f}%.",
+            f"{after['ter_category']}) berubah dari {_pct_id(before['pph21_rate'])} "
+            f"ke {_pct_id(after['pph21_rate'])}.",
         )
     delta_take_home = after["take_home"] - before["take_home"]
     delta_base = after["base_salary"] - before["base_salary"]

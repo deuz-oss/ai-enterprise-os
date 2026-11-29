@@ -701,6 +701,8 @@ export default function Employees() {
       <DataTable
         label="Daftar karyawan"
         exportName="karyawan"
+        // Pilihan baris untuk "Unduh CSV terpilih" (audit §8: 0 kotak centang).
+        bulkActions={() => null}
         rows={filteredEmployees}
         columns={employeeColumns}
         rowKey={(e) => e.id}

@@ -144,6 +144,14 @@ def triage_text(db: Session, text: str, *, today: date | None = None, with_ai: b
             }
         )
 
+    # Baris duplikat kedua dst. menimpa baris sebelumnya di file yang sama.
+    seen: set[tuple] = set()
+    for p, r in zip(parsed, rows[len(failed) :], strict=True):
+        key = (p.employee.id, p.date)
+        if key in seen:
+            r["action"] = "update"
+        seen.add(key)
+
     rows.sort(key=lambda r: r["row"])
     flagged = [r for r in rows if r["issues"]]
     counts = Counter(i["code"] for r in rows for i in r["issues"])

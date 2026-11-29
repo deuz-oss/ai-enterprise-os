@@ -42,7 +42,9 @@ def test_triase_menandai_baris_mencurigakan_tanpa_menulis(client):
 
     assert body["total_rows"] == 10
     assert body["errors"] == 1
-    assert body["would_update"] == 1
+    # Baris 2 menimpa record manual; baris 8 menimpa baris 7 di file yang sama.
+    assert body["would_update"] == 2
+    assert body["would_insert"] == 7
     assert _codes(body, 2) == {"overwrites_existing"}
     assert "clock_out_before_in" in _codes(body, 3)
     assert {"shift_too_long", "overtime_too_high"} <= _codes(body, 4)

@@ -92,6 +92,16 @@ frontend `vitest` 117 passed; `tsc && vite build` clean.
 > **Phase 6 sebagian (2026-11-29):** §15 #2 (kode penolakan + penjelasan dan
 > langkah berikutnya di toast) dan #1 (checklist tutup buku berurutan dengan
 > tautan, plus temuan rekening koran belum cocok). Belum: #4 dan #3.
+> **Lanjutan Phase 3-6 (2026-11-29, PR terpisah setelah PR #15):**
+> pencarian server-side `q` pada enam list berpaginasi; pilih baris + aksi
+> massal di `DataTable` (Karyawan, antrean persetujuan, invoice); Payroll
+> per langkah di bawah `md`; saldo wallet `Decimal` penuh; adapter Xendit
+> dicocokkan dengan dokumen publik (lihat
+> `docs/03-architecture/xendit-verifikasi-2026-11.md`, sisa butuh sandbox:
+> pilihan v2/v3, 3DS, MIT, expire, idempotensi charge); §15 #4 tinjauan
+> dampak gaji dan §15 #3 triase impor absensi. Masih belum: select
+> berpencarian untuk lookup `?limit=1000`, lazy-load LiveKit/grafik,
+> memecah `EmployeeDetail.tsx`.
 
 ---
 
