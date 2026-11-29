@@ -12,6 +12,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.database import parse_uuid
+from app.core.pagination import paginate
 from app.modules import audit
 from app.modules.attendance.models import (
     AttendanceRecord,
@@ -154,6 +155,22 @@ def upsert_record(db: Session, payload: AttendanceRecordIn) -> tuple[AttendanceR
 def list_records(
     db: Session, year: int, month: int, employee_id: str | None = None
 ) -> list[AttendanceRecord]:
+    return list(db.execute(_records_stmt(year, month, employee_id)).scalars())
+
+
+def list_records_page(
+    db: Session,
+    year: int,
+    month: int,
+    employee_id: str | None = None,
+    *,
+    limit: int,
+    offset: int = 0,
+) -> tuple[list[AttendanceRecord], int]:
+    return paginate(db, _records_stmt(year, month, employee_id), limit, offset)
+
+
+def _records_stmt(year: int, month: int, employee_id: str | None):
     from app.modules.hrd.models import Employee
 
     start, end = _month_bounds(year, month)
@@ -166,7 +183,7 @@ def list_records(
     )
     if employee_id is not None:
         stmt = stmt.where(AttendanceRecord.employee_id == parse_uuid(employee_id))
-    return list(db.execute(stmt).scalars())
+    return stmt
 
 
 # ---------- Impor CSV mesin fingerprint ----------

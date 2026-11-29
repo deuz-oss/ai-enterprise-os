@@ -9,11 +9,13 @@ export {
 export { Card } from "./Card";
 export { ProgressStep } from "./ProgressStep";
 export { KpiCard } from "./KpiCard";
+export { KpiStrip, type KpiStripItem } from "./KpiStrip";
 export { StatusPill } from "./StatusPill";
 export { HeaderCanvas, type DateRangeOption } from "./HeaderCanvas";
 export { DonutChart, type DonutSlice } from "./DonutChart";
 export { PillTabs, type PillTab } from "./PillTabs";
 export { PreflightAlert } from "./PreflightAlert";
+export { TruncatedNotice } from "./TruncatedNotice";
 export { confirmToast, promptToast } from "./dialogToast";
 export {
   EmptyState,

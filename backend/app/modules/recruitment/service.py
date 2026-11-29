@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from app.core import storage
 from app.core.database import assert_not_referenced, parse_uuid
 from app.core.llm import ai_configured, chat_completion, embed_texts, vision_completion
+from app.core.pagination import paginate
 from app.modules import audit
 from app.modules.blacklist import matching as blacklist_matching
 from app.modules.clients.models import Client
@@ -728,6 +729,24 @@ def list_placements(
     status: PlacementStatus | None = None,
     candidate_id: str | None = None,
 ) -> list[Placement]:
+    return list(db.execute(_placements_stmt(job_order_id, status, candidate_id)).scalars())
+
+
+def list_placements_page(
+    db: Session,
+    job_order_id: str | None = None,
+    status: PlacementStatus | None = None,
+    candidate_id: str | None = None,
+    *,
+    limit: int,
+    offset: int = 0,
+) -> tuple[list[Placement], int]:
+    return paginate(db, _placements_stmt(job_order_id, status, candidate_id), limit, offset)
+
+
+def _placements_stmt(
+    job_order_id: str | None, status: PlacementStatus | None, candidate_id: str | None
+):
     stmt = select(Placement).order_by(Placement.created_at.desc())
     if job_order_id:
         stmt = stmt.where(Placement.job_order_id == parse_uuid(job_order_id))
@@ -735,7 +754,7 @@ def list_placements(
         stmt = stmt.where(Placement.status == status)
     if candidate_id:
         stmt = stmt.where(Placement.candidate_id == parse_uuid(candidate_id))
-    return list(db.execute(stmt).scalars())
+    return stmt
 
 
 def update_placement_status(

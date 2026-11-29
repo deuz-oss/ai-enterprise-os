@@ -12,6 +12,7 @@ import {
   type PillTab,
   PillTabs,
   promptToast,
+  TruncatedNotice,
 } from "../components/ui";
 import { PageHeader } from "../components/workspace";
 import type { Lead } from "./Leads";
@@ -88,10 +89,11 @@ export default function Agreements() {
     queryKey: ["agreement-templates"],
     queryFn: () => api.get<AgreementTemplateT[]>("/agreement-templates?active_only=true"),
   });
-  const { data: agreements } = useQuery({
+  const { data: agreementsPage } = useQuery({
     queryKey: ["agreements"],
-    queryFn: () => api.get<Agreement[]>("/agreements"),
+    queryFn: () => api.getPaged<Agreement>("/agreements"),
   });
+  const agreements = agreementsPage?.data;
   const [statusTab, setStatusTab] = useState("");
   const filteredAgreements = useMemo(
     () => (agreements ?? []).filter((a) => !statusTab || a.status === statusTab),
@@ -440,6 +442,7 @@ export default function Agreements() {
 
       <PillTabs tabs={statusTabs} value={statusTab} onChange={setStatusTab} />
 
+      <TruncatedNotice shown={agreements?.length} total={agreementsPage?.total} noun="perjanjian" />
       <DataTable
         label="Daftar agreement"
         rows={filteredAgreements}

@@ -50,6 +50,7 @@ import { ConfirmDialogHost } from "./ui/ConfirmDialog";
 import { PageFallback } from "./ui/PageFallback";
 import { ForbiddenPage } from "./ui/states";
 import { canOpenPath, guardedAreaOf } from "../lib/navAccess";
+import { shortcutLabel } from "../lib/platform";
 
 interface NavItem {
   to: string;
@@ -89,14 +90,16 @@ const CATEGORY_ORDER: Category[] = [
 // dua menu khusus yang bukan area ber-guard: Portal Saya & Tenant Management.
 // Keamanan sesungguhnya tetap `require_roles(...)` di backend.
 const NAV_ITEMS: NavItem[] = [
+  // Label menu = judul halaman (audit 2026-11-11 §6 "Language"): Bahasa
+  // Indonesia, istilah industri (Payroll, Job Order, Talent Pool) tetap.
   { to: "/", label: "Overview", end: true },
   { to: "/leads", label: "Pipeline", bundle: "crm" },
-  { to: "/clients", label: "Clients", bundle: "crm" },
+  { to: "/clients", label: "Klien", bundle: "crm" },
   { to: "/quotations", label: "Quotations", bundle: "crm" },
   { to: "/agreements", label: "Agreements", bundle: "crm" },
   { to: "/suppressed-contacts", label: "Suppression List", bundle: "crm" },
   { to: "/job-orders", label: "Job Orders", bundle: "recruitment" },
-  { to: "/referral", label: "Referrals", bundle: "recruitment" },
+  { to: "/referral", label: "Referral", bundle: "recruitment" },
   {
     to: "/talent-pool",
     label: "Talent Pool",
@@ -112,10 +115,10 @@ const NAV_ITEMS: NavItem[] = [
     label: "Blacklist",
     bundle: "recruitment",
   },
-  { to: "/employees", label: "Employees", bundle: "workforce" },
+  { to: "/employees", label: "Karyawan", bundle: "workforce" },
   {
     to: "/attendance",
-    label: "Attendance",
+    label: "Absensi",
     bundle: "workforce",
   },
   { to: "/chat", label: "Chat" },
@@ -123,7 +126,7 @@ const NAV_ITEMS: NavItem[] = [
   // desain Fase 28 (docs/design/design.md §7), beda dari pengelompokan
   // Opsi F lama yang menyatukan payroll dengan Revenue Cloud.
   { to: "/payroll", label: "Payroll", bundle: "workforce" },
-  { to: "/portal-saya", label: "My Portal", roles: ["karyawan"], bundle: "workforce" },
+  { to: "/portal-saya", label: "Portal Saya", roles: ["karyawan"], bundle: "workforce" },
   // Payment Request ada di Finance & Accounting sesuai referensi definitif
   // component-implementation-spec.md §3.0 -- sebelumnya salah taruh di
   // Workforce tanpa alasan terdokumentasi (temuan 2026-09-06).
@@ -133,11 +136,11 @@ const NAV_ITEMS: NavItem[] = [
     bundle: "finance_accounting",
   },
   { to: "/finance", label: "Finance", bundle: "finance_accounting" },
-  { to: "/accounting", label: "Accounting", bundle: "finance_accounting" },
+  { to: "/accounting", label: "Akunting", bundle: "finance_accounting" },
   // Kelola rate ber-versi — role finance ke atas.
   {
     to: "/rates",
-    label: "Rate Configuration",
+    label: "Tarif & Rate",
     bundle: "administration",
   },
   // Langganan & saldo kredit Opsi G (Fase 28) — role finance ke atas, sama
@@ -148,13 +151,13 @@ const NAV_ITEMS: NavItem[] = [
     bundle: "administration",
   },
   // Jejak audit sensitif — disembunyikan dari role non-management.
-  { to: "/audit", label: "Audit", bundle: "administration" },
+  { to: "/audit", label: "Jejak Audit", bundle: "administration" },
   // Kelola akun tim & role — hanya admin (dibutuhkan utk buat akun role "karyawan"
   // sebelum bisa ditautkan ke data karyawan di halaman People & Ops).
-  { to: "/users", label: "Users", bundle: "administration" },
+  { to: "/users", label: "Pengguna", bundle: "administration" },
   // Manajemen tenant SaaS — hanya platform_admin (Brian), menu tersendiri
   // (dulu cuma bisa diakses lewat URL langsung, tanpa link menu apa pun).
-  { to: "/platform", label: "Tenant Management", roles: ["platform_admin"] },
+  { to: "/platform", label: "Manajemen Tenant", roles: ["platform_admin"] },
 ];
 
 // Emoji untuk command palette (hasil pencarian entitas di CommandPalette.tsx
@@ -551,7 +554,7 @@ export default function Layout() {
             className="shrink-0 rounded px-1.5 py-0.5 text-[10px]"
             style={{ border: "1px solid var(--border)", backgroundColor: "var(--bg-elevated)" }}
           >
-            ⌘K
+            {shortcutLabel("K")}
           </span>
         </button>
 
@@ -798,7 +801,7 @@ export default function Layout() {
             >
               <Lightbulb className="h-4 w-4 shrink-0" />
               <span>
-                Tekan <kbd className="font-mono">⌘K</kbd> untuk cari cepat · sebut{" "}
+                Tekan <kbd className="font-mono">{shortcutLabel("K")}</kbd> untuk cari cepat · sebut{" "}
                 <b style={{ color: "var(--text)" }}>@AEOS</b> di chat untuk bertanya
               </span>
               <button
@@ -865,9 +868,10 @@ function PageTreeSection({
           onClick={() => createPage.mutate()}
           disabled={createPage.isPending}
           title="Halaman baru"
-          className="cursor-pointer text-[var(--accent)] hover:opacity-80 disabled:cursor-not-allowed"
+          aria-label="Halaman baru"
+          className="flex h-6 w-6 cursor-pointer items-center justify-center rounded text-[var(--accent)] hover:bg-[var(--hover)] disabled:cursor-not-allowed"
         >
-          <Plus className="h-3.5 w-3.5" />
+          <Plus className="h-3.5 w-3.5" aria-hidden="true" />
         </button>
       </div>
       <div className="space-y-0.5">

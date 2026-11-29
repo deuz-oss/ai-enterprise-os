@@ -6,6 +6,57 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/id/1.1.0/).
 
 ## [Unreleased]
 
+### Added — Audit 2026-11-11 Phase 6 (sebagian): "kenapa ditolak?" & asisten tutup buku
+
+Sumber: `docs/design/FULL_AUDIT-2026-11-11.md` §15 #1 dan #2. Deterministik, tanpa LLM.
+
+- **Penjelasan penolakan:** lima penolakan yang paling sering ditemui kini membawa kode stabil di `X-Error-Code` (`app/core/errors.py`): run payroll periode yang sama sudah ada, invoice tanpa payroll, invoice periode yang sama sudah ada, jurnal di periode tertutup, dan PR dari payroll yang belum final. Pesan `detail` tidak berubah. Toast error global menambahkan aturannya dan tombol langkah berikutnya (mis. "Buka Payroll", "Periode & Tutup Buku") dari `lib/rejectionHelp.ts`.
+- **Asisten tutup buku:** kartu Checklist Tutup Buku (Akunting → AI & Rekonsiliasi) kini menampilkan langkah bernomor (yang wajib dulu, lalu pengingat sesuai urutan kerja), tiap langkah dengan apa yang harus dilakukan dan tautan satu klik ke halaman tempat mengerjakannya (`lib/closeChecklist.ts`). Temuan baru: baris rekening koran periode itu yang belum dicocokkan (pengingat, tidak memblokir).
+- Belum: tinjauan dampak perubahan gaji ke take-home/BPJS/PPh 21 (§15 #4) dan triase impor absensi (§15 #3).
+
+### Changed — Audit 2026-11-11 Phase 5 (sebagian): nomor dokumen, header keamanan, istilah, anggaran bundle
+
+Sumber: `docs/design/FULL_AUDIT-2026-11-11.md` C9, §13, §14, §6.
+
+- **Nomor invoice & payment request** tidak lagi `COUNT(*) + 1`: invoice yang dihapus dulu membuat nomor terakhir terpakai ulang, dan dua request bersamaan berebut nomor yang sama (500). Kini urutan tertinggi + 1, disisipkan di savepoint dan dicoba ulang (maks. 5 kali) bila bentrok dengan `uq_invoice_tenant_no` / `uq_pr_tenant_number`. Format nomor dan urutan berjalan lintas tahun tidak berubah. Test: `tests/test_document_numbers.py`.
+- **Header keamanan:** nginx frontend mengirim `X-Content-Type-Options`, `X-Frame-Options: SAMEORIGIN`, `Referrer-Policy`, `Permissions-Policy`, dan CSP dalam mode **Report-Only** (pelanggaran hanya tampil di console browser, belum memblokir); Caddy menambah HSTS (tanpa preload). Belum diuji di container (Docker tidak tersedia saat dikerjakan): periksa console setelah deploy sebelum CSP ditegakkan.
+- **Istilah menu = judul halaman:** Clients → Klien, Employees → Karyawan, Attendance → Absensi, Accounting → Akunting, Users → Pengguna, Rate Configuration → Tarif & Rate, Audit → Jejak Audit, My Portal → Portal Saya, Tenant Management → Manajemen Tenant, Referrals → Referral. Istilah industri (Payroll, Job Order, Talent Pool, Pipeline) tetap.
+- **Saldo wallet billing dikunci per baris** (C10): `record_credit_transaction` mengambil siklus anggaran dan akun kredit dengan `SELECT … FOR UPDATE` (nilai dibaca ulang setelah kunci didapat), jadi dua event metered bersamaan tidak bisa sama-sama lolos cek saldo atau saling menimpa debit. Tanpa migrasi; SQLite mengabaikan kuncinya.
+- **Anggaran bundle di CI** (`npm run size`): entry ≤ 120 KB gzip (kini 100 KB), chunk mana pun ≤ 175 KB.
+- Belum (butuh keputusan atau akses luar): kolom saldo wallet ke `Decimal` penuh (kini `float` di atas `Numeric(14,2)`), verifikasi Xendit di sandbox sungguhan, lazy-load LiveKit & grafik, memecah `EmployeeDetail.tsx`.
+
+### Changed — Audit 2026-11-11 Phase 4: aksesibilitas & target sentuh
+
+Sumber: `docs/design/FULL_AUDIT-2026-11-11.md` §10, §11, §6 "Platform hints". Frontend saja.
+
+- **Target ≥ 24 px (WCAG 2.5.8):** tombol sort header `DataTable` (dulu 16 px), tombol pensil edit di detail karyawan (dulu 14×14), dan tombol "Halaman baru" di sidebar (dulu 14×14).
+- **Nama aksesibel:** tombol ikon tadi kini punya `aria-label` (dulu hanya `title`); tombol lihat sandi di Login memakai `aria-label` + `aria-pressed`.
+- **Login:** `autocomplete="username"` / `"current-password"` supaya pengelola sandi bekerja.
+- **Petunjuk pintasan sesuai OS** (`lib/platform.ts`): "Ctrl+K" di Windows/Linux, "⌘K" di Mac (top bar, tip bar, palet perintah, Login).
+- **Diperiksa dengan axe-core** (WCAG 2.0/2.1/2.2 A & AA) di Login, Karyawan, detail karyawan, Klien, Finance, Accounting, Pengguna, Payroll (termasuk dialog Run Payroll), Absensi, dan Quotations: 0 pelanggaran.
+- Belum: alur Payroll per langkah untuk mobile, pesan validasi bawaan browser yang masih berbahasa Inggris.
+
+### Changed — Audit 2026-11-11 Phase 3: list ber-batas, ekspor CSV, batas input
+
+Sumber: `docs/design/FULL_AUDIT-2026-11-11.md` §5 "Large datasets", §8, §13, C11.
+
+- **Backend, list tanpa batas kini ber-`limit`/`offset` + `X-Total-Count`:** `GET /accounting/journal`, `/finance/invoices`, `/recruitment/placements`, `/quotations`, `/agreements` (default & maksimum 1.000, helper `core/pagination.py`), dan `/attendance/records` (maksimum 20.000 karena kalender butuh satu bulan penuh). Bentuk respons tetap array polos; default = batas atas sehingga data yang selama ini tampil tidak tiba-tiba terpotong.
+- **Jurnal:** filter tahun/bulan memakai rentang tanggal (`entry_date >= awal AND < akhir`), bukan `extract()` yang mengabaikan index; `month` di luar 1-12 ditolak 422. Halaman Accounting → Jurnal kini dipaginasi di server (100 per halaman, terbaru dulu); kolom tidak lagi bisa diurutkan karena sort satu halaman menyesatkan.
+- **Peringatan "Daftar terpotong"** (`TruncatedNotice`) di Finance, Absensi, Quotations, Agreements bila total di server lebih besar dari yang termuat.
+- **`DataTable`:** `exportName` menampilkan tombol "Unduh CSV (n baris)" yang mengekspor semua baris dalam urutan sort aktif (`lib/csv.ts`: BOM UTF-8, kutip yang benar, sel berawalan `= + - @` dinetralkan). Dipakai di Karyawan, Klien, dan Invoice. Opsi kolom `truncate` memotong teks panjang jadi satu baris dengan tooltip; dipakai di nama klien (Klien & Invoice).
+- **Batas input klien & lokasi klien** (`core/validation.py`): panjang mengikuti kolom (`String(n)`), spasi tepi dibuang, nama tidak boleh kosong, tanggal kontrak harus di tahun 1900-2100. Nama 300 karakter kini 422, bukan 500 di PostgreSQL.
+- Belum: pencarian server-side pada list baru ini, mengganti lookup `?limit=1000` dengan select berpencarian, dan pilih banyak baris + aksi massal.
+
+### Changed — Audit 2026-11-11 Phase 2 (sisa): konfirmasi modal, tab di URL, daftar Karyawan ringkas
+
+Sumber: `docs/design/FULL_AUDIT-2026-11-11.md` §7 U3, U4, U7, §9. Frontend saja.
+
+- **Run Payroll** kini dikonfirmasi lewat `confirmDialog` (modal), bukan toast di pojok kanan atas. Dialog menyebut periode, jenis run (dan klien untuk run proyek), jumlah karyawan aktif, dan daftar anomali sebagai poin. Teks tombol "+ Run Payrol" dan "Buat Invoice dari Payrol" diseragamkan menjadi "Payroll".
+- **Ganti role pengguna** tidak lagi langsung tersimpan saat dropdown berubah: dialog menampilkan role lama → baru; mencabut role admin diberi peringatan dan tombol merah. Batal mengembalikan pilihan lama; berhasil diberi toast.
+- **Tab di URL (`?tab=`)** di detail Karyawan, Klien, Job Order, Talent Pool, dan Accounting (`lib/tabParam.ts`). Reload atau tautan yang dibagikan membuka tab yang sama; nilai tidak dikenal jatuh ke tab pertama; pergantian tab tidak menambah riwayat Back.
+- **Daftar Karyawan:** tabel kini mulai di ±390 px pada 1280×720 (dulu 593 px, di bawah lipatan). Header salam diganti `PageHeader`; empat `KpiCard` menjadi satu deret ringkas (`KpiStrip`, komponen baru); digest kepatuhan dan "Tanya Kontrak (AI)" dilipat jadi satu baris masing-masing (digest menampilkan jumlah per jenis dan terbuka otomatis dari tautan `#kepatuhan`); antrean koreksi absensi, lembur, dan cuti dipindah ke bawah tabel, jumlah yang menunggu tampil di deret KPI sebagai tautan.
+- Tombol "Tutup" form karyawan baru memakai gaya sekunder (U6).
+
 ### Fixed — "Lupakan kandidat" kini menghapus NIK, alamat, dan tanggal lahir (UU PDP)
 
 Menutup PRD §15 #8.

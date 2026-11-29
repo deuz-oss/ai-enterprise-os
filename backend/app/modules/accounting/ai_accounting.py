@@ -18,9 +18,11 @@ from sqlalchemy.orm import Session
 
 from app.core.llm import chat_completion
 from app.modules.accounting.models import (
+    BankStatementLine,
     JournalEntry,
     JournalEntryStatus,
     PurchaseBill,
+    StatementLineStatus,
 )
 from app.modules.accounting.service import get_account_by_code
 from app.modules.accounting.transactions_service import _pending_depreciation_assets
@@ -153,6 +155,31 @@ def close_checklist(db: Session, year: int, month: int) -> dict:
                 "severity": "warning",
                 "detail": f"{len(pending_dep)} aset tetap belum disusutkan periode ini",
                 "items": [a.name for a in pending_dep],
+            }
+        )
+
+    # 1f) Baris rekening koran periode ini yang belum dicocokkan (audit
+    # 2026-11-11 §15 #1). Pengingat (warning), seperti penyusutan.
+    open_lines = (
+        db.execute(
+            select(BankStatementLine).where(
+                BankStatementLine.tx_date >= start,
+                BankStatementLine.tx_date <= end,
+                BankStatementLine.status.in_(
+                    (StatementLineStatus.unmatched, StatementLineStatus.suggested)
+                ),
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if open_lines:
+        findings.append(
+            {
+                "code": "bank_lines_unreconciled",
+                "severity": "warning",
+                "detail": f"{len(open_lines)} baris rekening koran belum dicocokkan",
+                "items": [str(line.id) for line in open_lines],
             }
         )
 

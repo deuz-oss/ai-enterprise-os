@@ -78,8 +78,9 @@ export default function Clients() {
       header: "Perusahaan",
       cell: (c) => <span className="font-medium">{c.name}</span>,
       sortValue: (c) => c.name,
+      truncate: true,
     },
-    { key: "npwp", header: "NPWP", cell: (c) => c.npwp ?? "-" },
+    { key: "npwp", header: "NPWP", cell: (c) => c.npwp ?? "-", csvValue: (c) => c.npwp },
     { key: "pic", header: "PIC", cell: (c) => c.pic_name ?? "-", sortValue: (c) => c.pic_name },
     { key: "jobs", header: "Jobs", numeric: true, cell: (c) => c.job_count, sortValue: (c) => c.job_count },
     {
@@ -183,6 +184,7 @@ export default function Clients() {
 
       <DataTable
         label="Daftar klien"
+        exportName="klien"
         rows={filteredClients}
         columns={columns}
         rowKey={(c) => c.id}

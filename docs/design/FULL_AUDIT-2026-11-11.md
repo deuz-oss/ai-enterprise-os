@@ -65,6 +65,33 @@ frontend `vitest` 117 passed; `tsc && vite build` clean.
 > fix. Not done from Phase 1: adopting `CurrencyInput` / `FormField` across
 > the remaining forms, and z-index tokens (no longer needed for dialogs,
 > which use the top layer). Phases 2–6 untouched apart from the items above.
+> **Phase 2 selesai (2026-11-29):** Run Payroll dan ganti role memakai
+> `confirmDialog` (U7, §9); tab detail Karyawan/Klien/Job Order/Talent Pool
+> dan Accounting ada di `?tab=` (U4); daftar Karyawan memakai `PageHeader`,
+> `KpiStrip`, digest & Tanya Kontrak terlipat, antrean pengajuan di bawah
+> tabel. Diukur live di 1280×720: tabel mulai di 393 px (dulu 593 px) (U3).
+> Belum: header salam di Payroll & Job Orders (keputusan desain §12 "greeting
+> on Overview only") belum diganti karena header Payroll memuat pemilih
+> periode.
+> **Phase 3 sebagian (2026-11-29):** enam list yang dulu tanpa batas kini
+> ber-`limit`/`offset` + `X-Total-Count` (jurnal juga dipaginasi di UI dan
+> difilter dengan rentang tanggal); peringatan terpotong di halaman yang
+> memuatnya; ekspor CSV dan pemotongan teks panjang di `DataTable`; batas
+> panjang/tanggal pada schema klien. Belum: pencarian server-side, select
+> berpencarian untuk lookup `?limit=1000`, aksi massal.
+> **Phase 4 sebagian (2026-11-29):** target ≥ 24 px untuk sort header,
+> pensil edit, dan "Halaman baru"; `aria-label` pada tombol ikon tersebut;
+> `autocomplete` dan tombol lihat sandi berlabel di Login; petunjuk pintasan
+> sesuai OS. axe-core (WCAG 2.2 AA) 0 pelanggaran di 11 tampilan termasuk
+> dialog Run Payroll. Belum: alur Payroll mobile per langkah.
+> **Phase 5 sebagian (2026-11-29):** nomor invoice/PR MAX + 1 dengan retry
+> (C9); kunci baris `FOR UPDATE` pada saldo wallet (C10); header keamanan di
+> nginx/Caddy dengan CSP Report-Only; label menu = judul halaman; anggaran
+> bundle di CI. Belum: Decimal penuh di wallet, verifikasi Xendit, lazy-load
+> LiveKit/grafik, memecah `EmployeeDetail.tsx`.
+> **Phase 6 sebagian (2026-11-29):** §15 #2 (kode penolakan + penjelasan dan
+> langkah berikutnya di toast) dan #1 (checklist tutup buku berurutan dengan
+> tautan, plus temuan rekening koran belum cocok). Belum: #4 dan #3.
 
 ---
 

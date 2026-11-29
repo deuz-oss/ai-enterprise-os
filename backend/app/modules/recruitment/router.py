@@ -3,6 +3,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
+from app.core.pagination import PageParams, set_total
 from app.core.permissions import RECRUITMENT_ROLES
 from app.core.security import get_current_user, require_roles
 from app.modules.audit.schemas import AuditLogOut
@@ -266,15 +267,23 @@ def delete_candidate_experience(experience_id: str, db: Session = Depends(get_db
 
 @router.get("/placements", response_model=list[PlacementOut])
 def list_placements(
+    response: Response,
     job_order_id: str | None = None,
     placement_status: PlacementStatus | None = None,
     candidate_id: str | None = None,
+    page: PageParams = Depends(),
     db: Session = Depends(get_db),
 ):
-    placements = service.list_placements(
-        db, job_order_id=job_order_id, status=placement_status, candidate_id=candidate_id
+    placements, total = service.list_placements_page(
+        db,
+        job_order_id=job_order_id,
+        status=placement_status,
+        candidate_id=candidate_id,
+        limit=page.limit,
+        offset=page.offset,
     )
-    return _placements_out(db, list(placements))
+    set_total(response, total)
+    return _placements_out(db, placements)
 
 
 @router.post("/placements", response_model=PlacementOut, status_code=status.HTTP_201_CREATED)

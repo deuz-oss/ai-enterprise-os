@@ -10,6 +10,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.database import parse_uuid
+from app.core.pagination import paginate
 from app.modules import audit
 from app.modules.presales.models import (
     ActivityType,
@@ -234,15 +235,30 @@ def create_quotation(db: Session, *, user, payload: QuotationCreate) -> Quotatio
     return quotation
 
 
-def list_quotations(
-    db: Session, lead_id: str | None = None, status: QuotationStatus | None = None
-) -> list[Quotation]:
+def _quotations_stmt(lead_id: str | None, status: QuotationStatus | None):
     stmt = select(Quotation).order_by(Quotation.created_at.desc())
     if lead_id is not None:
         stmt = stmt.where(Quotation.lead_id == parse_uuid(lead_id))
     if status is not None:
         stmt = stmt.where(Quotation.status == status)
-    return list(db.execute(stmt).scalars())
+    return stmt
+
+
+def list_quotations(
+    db: Session, lead_id: str | None = None, status: QuotationStatus | None = None
+) -> list[Quotation]:
+    return list(db.execute(_quotations_stmt(lead_id, status)).scalars())
+
+
+def list_quotations_page(
+    db: Session,
+    lead_id: str | None = None,
+    status: QuotationStatus | None = None,
+    *,
+    limit: int,
+    offset: int = 0,
+) -> tuple[list[Quotation], int]:
+    return paginate(db, _quotations_stmt(lead_id, status), limit, offset)
 
 
 def get_quotation(db: Session, quotation_id: str) -> Quotation:
@@ -492,15 +508,30 @@ def create_agreement(db: Session, *, user, payload: AgreementCreate) -> Agreemen
     return agreement
 
 
-def list_agreements(
-    db: Session, lead_id: str | None = None, status: AgreementStatus | None = None
-) -> list[Agreement]:
+def _agreements_stmt(lead_id: str | None, status: AgreementStatus | None):
     stmt = select(Agreement).order_by(Agreement.created_at.desc())
     if lead_id is not None:
         stmt = stmt.where(Agreement.lead_id == parse_uuid(lead_id))
     if status is not None:
         stmt = stmt.where(Agreement.status == status)
-    return list(db.execute(stmt).scalars())
+    return stmt
+
+
+def list_agreements(
+    db: Session, lead_id: str | None = None, status: AgreementStatus | None = None
+) -> list[Agreement]:
+    return list(db.execute(_agreements_stmt(lead_id, status)).scalars())
+
+
+def list_agreements_page(
+    db: Session,
+    lead_id: str | None = None,
+    status: AgreementStatus | None = None,
+    *,
+    limit: int,
+    offset: int = 0,
+) -> tuple[list[Agreement], int]:
+    return paginate(db, _agreements_stmt(lead_id, status), limit, offset)
 
 
 def get_agreement(db: Session, agreement_id: str) -> Agreement:

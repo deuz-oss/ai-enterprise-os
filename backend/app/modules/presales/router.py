@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, Query, Response, UploadFile, status
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
+from app.core.pagination import PageParams, set_total
 from app.core.permissions import PRESALES_ROLES
 from app.core.security import get_current_user, require_roles
 from app.modules.clients.schemas import ClientOut
@@ -182,11 +183,17 @@ quotations_router = APIRouter(
 
 @quotations_router.get("", response_model=list[QuotationOut])
 def list_quotations(
+    response: Response,
     lead_id: str | None = None,
     status: QuotationStatus | None = None,
+    page: PageParams = Depends(),
     db: Session = Depends(get_db),
 ):
-    return service.list_quotations(db, lead_id=lead_id, status=status)
+    rows, total = service.list_quotations_page(
+        db, lead_id=lead_id, status=status, limit=page.limit, offset=page.offset
+    )
+    set_total(response, total)
+    return rows
 
 
 @quotations_router.post("", response_model=QuotationOut, status_code=status.HTTP_201_CREATED)
@@ -316,11 +323,17 @@ agreements_router = APIRouter(
 
 @agreements_router.get("", response_model=list[AgreementOut])
 def list_agreements(
+    response: Response,
     lead_id: str | None = None,
     status: AgreementStatus | None = None,
+    page: PageParams = Depends(),
     db: Session = Depends(get_db),
 ):
-    return service.list_agreements(db, lead_id=lead_id, status=status)
+    rows, total = service.list_agreements_page(
+        db, lead_id=lead_id, status=status, limit=page.limit, offset=page.offset
+    )
+    set_total(response, total)
+    return rows
 
 
 @agreements_router.post("", response_model=AgreementOut, status_code=status.HTTP_201_CREATED)

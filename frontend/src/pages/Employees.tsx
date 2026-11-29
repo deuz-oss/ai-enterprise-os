@@ -6,12 +6,12 @@ import { UrlFilterBar } from "../components/UrlFilterBar";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { EMPLOYEE_LOOKUP_LIMIT, useEmployeeLookup } from "../api/employees";
 import { api, downloadFile, formatDate } from "../api/client";
-import { Clock, Lock, Sparkles, Users as UsersIcon } from "lucide-react";
+import { Sparkles, Users as UsersIcon } from "lucide-react";
+import { PageHeader } from "../components/workspace";
 import {
   type Column,
   DataTable,
-  HeaderCanvas,
-  KpiCard,
+  KpiStrip,
   PeriodPicker,
   type PillTab,
   PillTabs,
@@ -231,7 +231,7 @@ export default function Employees() {
         </div>
       ),
     },
-    { key: "phone", header: "Telepon", cell: (e) => e.phone ?? "-" },
+    { key: "phone", header: "Telepon", cell: (e) => e.phone ?? "-", csvValue: (e) => e.phone },
     {
       key: "join_date",
       header: "Masuk",
@@ -484,19 +484,27 @@ export default function Employees() {
     },
   ];
 
+  const pendingRequests = [attendanceCorrections, overtimeRequests, leaveRequests].reduce(
+    (n, rows: { status: string }[] | undefined) =>
+      n + (rows ?? []).filter((r) => r.status === "menunggu").length,
+    0
+  );
+
   return (
     <div className="space-y-4">
-      <HeaderCanvas
-        name={me?.full_name?.split(" ")[0]}
-        headline="Karyawan"
-        subtext={`${allEmployees.length} karyawan terdaftar · ${activeCount} aktif`}
-        showRangePicker={false}
-        actions={
-          <button className="btn" onClick={() => setShowForm(!showForm)}>
-            {showForm ? "Tutup" : "+ Karyawan Baru"}
-          </button>
-        }
-      />
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <PageHeader
+          icon={UsersIcon}
+          title="Karyawan"
+          subtitle={`${allEmployees.length} karyawan terdaftar · ${activeCount} aktif`}
+        />
+        <button
+          className={showForm ? "btn-secondary" : "btn"}
+          onClick={() => setShowForm(!showForm)}
+        >
+          {showForm ? "Tutup" : "+ Karyawan Baru"}
+        </button>
+      </div>
 
       {showForm && (
         <form onSubmit={handleCreate} className="card grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -522,13 +530,40 @@ export default function Employees() {
         </form>
       )}
 
+      <KpiStrip
+        label="Ringkasan karyawan"
+        items={[
+          { label: "Total", value: allEmployees.length },
+          { label: "Aktif", value: activeCount },
+          {
+            label: "Kontrak berakhir ≤ 30 hari",
+            value: (expiring ?? []).length,
+            tone: (expiring ?? []).length > 0 ? "warning" : "neutral",
+          },
+          { label: "Payroll terkunci", value: payrollLockedCount },
+          ...(pendingRequests > 0
+            ? [
+                {
+                  label: "Pengajuan menunggu",
+                  value: <a href="#antrean-pengajuan" className="hover:underline">{pendingRequests}</a>,
+                  tone: "warning" as const,
+                  hint: "Koreksi absensi, lembur, cuti/izin -- di bawah daftar",
+                },
+              ]
+            : []),
+        ]}
+      />
+
       {/* Digest kepatuhan (AI #4) menggantikan callout lama "Reminder Kontrak
           ≤30 hari": isinya superset (+ kontrak lewat & BPJS belum lengkap). */}
       <ComplianceDigestCard />
 
+      {/* Audit 2026-11-11 U3: kotak AI dulu selalu terbuka di atas tabel dan
+          tampak mati bila belum ada kontrak terindeks. Kini dilipat jadi satu
+          baris; isi & perilakunya sama saat dibuka. */}
       {!isOpsOnly && (
-      <div className="card">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+      <details className="card py-2.5" open={Boolean(askResult)}>
+        <summary className="flex cursor-pointer flex-wrap items-center justify-between gap-2">
           {/* Penanda ikon Sparkles disamakan dengan FAB "Tanya AEOS AI" &
               "AI Executive Digest" Dashboard.tsx (DES-002, audit desain
               2026-09-15) -- supaya semua titik masuk AI kebaca sebagai satu
@@ -542,7 +577,7 @@ export default function Employees() {
               ? `${indexed.length} kontrak terindeks`
               : "Belum ada kontrak terindeks — klik \"Index AI\" pada kontrak"}
           </span>
-        </div>
+        </summary>
         <form
           className="mt-3 flex flex-wrap gap-2"
           onSubmit={(e) => {
@@ -581,9 +616,52 @@ export default function Employees() {
             )}
           </div>
         )}
-      </div>
+      </details>
       )}
 
+      {employeesTruncated && (
+        <PreflightAlert
+          title="Data karyawan terpotong"
+          summary={`Hanya ${allEmployees.length} dari ${employeesLookupTotal} karyawan yang termuat (batas ${EMPLOYEE_LOOKUP_LIMIT}). Hitungan, tab status, dan daftar di bawah belum mencakup semua karyawan.`}
+        />
+      )}
+
+      <UrlFilterBar labels={urlFilterLabels} />
+
+      <div className="flex flex-wrap items-center gap-3">
+        <PillTabs tabs={statusTabs} value={statusTab} onChange={setStatusTab} />
+        <input
+          type="search"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Cari nama, no. induk, atau telepon…"
+          aria-label="Cari karyawan"
+          className="input w-full sm:ml-auto sm:w-72"
+        />
+      </div>
+
+      <DataTable
+        label="Daftar karyawan"
+        exportName="karyawan"
+        rows={filteredEmployees}
+        columns={employeeColumns}
+        rowKey={(e) => e.id}
+        query={employeesQuery}
+        onRowClick={(e) => navigate(`/employees/${e.id}`)}
+        defaultSort={{ key: "employee_no", dir: "desc" }}
+        pageSize={50}
+        emptyTitle={
+          allEmployees.length === 0
+            ? "Belum ada karyawan."
+            : search
+              ? "Tidak ada karyawan yang cocok dengan pencarian."
+              : "Tidak ada karyawan untuk status ini."
+        }
+      />
+
+      {/* Antrean pengajuan dari Portal Saya: dulu di atas tabel dan mendorong
+          daftar karyawan ke bawah lipatan; jumlahnya ada di deret KPI. */}
+      <div id="antrean-pengajuan" className="space-y-4">
       {!isOpsOnly && (attendanceCorrections ?? []).length > 0 && (
         <div className="card overflow-x-auto p-0">
           <div className="border-b p-4" style={{ borderColor: "var(--border)" }}>
@@ -661,66 +739,7 @@ export default function Employees() {
           </div>
         </div>
       )}
-
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <KpiCard label="Total Karyawan" value={allEmployees.length} icon={UsersIcon} iconTone="info" />
-        <KpiCard
-          label="Karyawan Aktif"
-          value={activeCount}
-          icon={UsersIcon}
-          iconTone="success"
-          context={`dari ${allEmployees.length} terdaftar`}
-        />
-        <KpiCard
-          label="Kontrak Akan Berakhir"
-          value={(expiring ?? []).length}
-          icon={Clock}
-          iconTone="warning"
-          context="Dalam 30 hari ke depan"
-          badge={(expiring ?? []).length > 0 ? { label: "Perlu Tindak Lanjut", tone: "warning" } : undefined}
-        />
-        <KpiCard label="Payroll Terkunci" value={payrollLockedCount} icon={Lock} iconTone="neutral" />
       </div>
-
-      {employeesTruncated && (
-        <PreflightAlert
-          title="Data karyawan terpotong"
-          summary={`Hanya ${allEmployees.length} dari ${employeesLookupTotal} karyawan yang termuat (batas ${EMPLOYEE_LOOKUP_LIMIT}). Hitungan, tab status, dan daftar di bawah belum mencakup semua karyawan.`}
-        />
-      )}
-
-      <UrlFilterBar labels={urlFilterLabels} />
-
-      <div className="flex flex-wrap items-center gap-3">
-        <PillTabs tabs={statusTabs} value={statusTab} onChange={setStatusTab} />
-        <input
-          type="search"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="Cari nama, no. induk, atau telepon…"
-          aria-label="Cari karyawan"
-          className="input w-full sm:ml-auto sm:w-72"
-        />
-      </div>
-
-      <DataTable
-        label="Daftar karyawan"
-        rows={filteredEmployees}
-        columns={employeeColumns}
-        rowKey={(e) => e.id}
-        query={employeesQuery}
-        onRowClick={(e) => navigate(`/employees/${e.id}`)}
-        defaultSort={{ key: "employee_no", dir: "desc" }}
-        pageSize={50}
-        emptyTitle={
-          allEmployees.length === 0
-            ? "Belum ada karyawan."
-            : search
-              ? "Tidak ada karyawan yang cocok dengan pencarian."
-              : "Tidak ada karyawan untuk status ini."
-        }
-      />
-
     </div>
   );
 }

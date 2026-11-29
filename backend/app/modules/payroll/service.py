@@ -11,6 +11,7 @@ from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.core import errors
 from app.core.database import parse_uuid
 from app.core.money import ZERO, round_rupiah, to_decimal
 from app.modules.hrd.models import Employee, EmployeeStatus
@@ -155,9 +156,10 @@ def create_run(db: Session, payload: RunCreate) -> PayrollRun:
 
             client = db.get(Client, payload.client_id)
             label += f" klien {client.name}" if client else ""
-        raise HTTPException(
-            status_code=409,
-            detail=f"{label.capitalize()} periode {payload.year}-{payload.month} sudah ada",
+        raise errors.rejection(
+            409,
+            f"{label.capitalize()} periode {payload.year}-{payload.month} sudah ada",
+            errors.PAYROLL_RUN_EXISTS,
         )
     run = PayrollRun(
         year=payload.year,

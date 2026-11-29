@@ -64,6 +64,29 @@ export default function Users() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ["users"] }),
   });
 
+  // Audit 2026-11-11 §9: ganti role dulu langsung tersimpan saat dropdown
+  // berubah, termasuk mencabut admin lain. Select-nya terkontrol (`u.role`),
+  // jadi Batal otomatis mengembalikan pilihan lama.
+  const roleLabel = (value: string) => ROLES.find((r) => r.value === value)?.label ?? value;
+  const confirmRoleChange = (u: UserRow, role: string) => {
+    if (role === u.role) return;
+    const losingAdmin = u.role === "admin";
+    confirmDialog({
+      title: `Ubah role ${u.full_name}?`,
+      message:
+        `${roleLabel(u.role)} → ${roleLabel(role)}. Menu dan data yang bisa dibuka ${u.email} ` +
+        "langsung mengikuti role baru." +
+        (losingAdmin ? " Akun ini akan kehilangan akses admin, termasuk kelola pengguna." : ""),
+      confirmLabel: "Ubah Role",
+      tone: losingAdmin ? "danger" : "primary",
+      onConfirm: () =>
+        updateUser.mutate(
+          { id: u.id, body: { role } },
+          { onSuccess: () => toast.success(`Role ${u.full_name} kini ${roleLabel(role)}`) }
+        ),
+    });
+  };
+
   const userColumns: Column<UserRow>[] = [
     { key: "name", header: "Nama", className: "font-medium", cell: (u) => u.full_name, sortValue: (u) => u.full_name },
     { key: "email", header: "Email", cell: (u) => u.email, sortValue: (u) => u.email },
@@ -74,7 +97,7 @@ export default function Users() {
       cell: (u) => (
         <select
           value={u.role}
-          onChange={(e) => updateUser.mutate({ id: u.id, body: { role: e.target.value } })}
+          onChange={(e) => confirmRoleChange(u, e.target.value)}
           className="pill p-gray cursor-pointer border-0"
           aria-label={`Ubah role ${u.full_name}`}
         >

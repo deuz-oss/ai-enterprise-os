@@ -8,6 +8,7 @@ import { initials } from "../components/workspace";
 import { IntakeReviewPanel, ScreeningPanel, HistoryPanel } from "./TalentPoolPanels";
 import type { JobOrder } from "./JobOrders";
 import { PLACEMENT_STAGE_META as PLACEMENT_STAGE_LABEL } from "../lib/pipelineStages";
+import { useTabParam } from "../lib/tabParam";
 
 /** Halaman detail kandidat (`/talent-pool/:id`) -- konsolidasi panel yang
  * dulu jadi baris expand terpisah-pisah di `TalentPool.tsx` (Review/AI/
@@ -85,11 +86,12 @@ function formatFieldValue(key: string, row: CandidateDetail): string {
   return String(value);
 }
 
-type TabKey = "ringkasan" | "proses" | "intake" | "ai" | "riwayat";
+const TAB_KEYS = ["ringkasan", "proses", "intake", "ai", "riwayat"] as const;
+type TabKey = (typeof TAB_KEYS)[number];
 
 export default function TalentPoolDetail() {
   const { id } = useParams<{ id: string }>();
-  const [tab, setTab] = useState<TabKey>("ringkasan");
+  const [tab, setTab] = useTabParam<TabKey>(TAB_KEYS, "ringkasan");
 
   const { data, isLoading, error } = useQuery({
     queryKey: ["talentpool-detail", id],

@@ -15,6 +15,7 @@ import {
   PillTabs,
   StatusPill,
 } from "../components/ui";
+import { useTabParam } from "../lib/tabParam";
 
 interface ClientDetailData {
   id: string;
@@ -102,12 +103,13 @@ const TYPE_LABELS: Record<string, string> = {
   lainnya: "Lainnya",
 };
 
-type TabKey = "ringkasan" | "jobs" | "karyawan" | "dokumen" | "portal-lokasi" | "riwayat";
+const TAB_KEYS = ["ringkasan", "jobs", "karyawan", "dokumen", "portal-lokasi", "riwayat"] as const;
+type TabKey = (typeof TAB_KEYS)[number];
 
 export default function ClientDetail() {
   const { id } = useParams<{ id: string }>();
   const qc = useQueryClient();
-  const [tab, setTab] = useState<TabKey>("ringkasan");
+  const [tab, setTab] = useTabParam<TabKey>(TAB_KEYS, "ringkasan");
   const fileRef = useRef<HTMLInputElement>(null);
   const docTypeRef = useRef<HTMLSelectElement>(null);
   const [portalUrl, setPortalUrl] = useState<string | null>(null);

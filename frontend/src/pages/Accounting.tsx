@@ -1,7 +1,8 @@
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import { BarChart3, Bot, BookOpen, Clock, FolderTree, Landmark, Lock, Package, ShoppingCart } from "lucide-react";
 import { PageHeader, CalloutBlock } from "../components/workspace";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Pagination } from "../components/Pagination";
 import { api, formatDate, formatRupiah, parseRupiahInput } from "../api/client";
 import { useClientOptions } from "../api/lookups";
 import { toast } from "sonner";
@@ -15,6 +16,7 @@ import {
   type Column,
 } from "../components/ui";
 import AccountingAi from "./AccountingAi";
+import { useTabParam } from "../lib/tabParam";
 
 interface AccountRow {
   id: string;
@@ -69,11 +71,13 @@ const GROUP_LABELS: Record<string, string> = {
   pendapatan_lain: "Pendapatan Lain",
 };
 
-type Tab = "jurnal" | "coa" | "periode" | "ai" | "aging" | "assets" | "purchases" | "cashbank";
+const TABS = ["jurnal", "coa", "periode", "ai", "aging", "assets", "purchases", "cashbank"] as const;
+type Tab = (typeof TABS)[number];
+const JOURNAL_PAGE_SIZE = 100;
 
 export default function Accounting() {
   const qc = useQueryClient();
-  const [tab, setTab] = useState<Tab>("jurnal");
+  const [tab, setTab] = useTabParam<Tab>(TABS, "jurnal");
   const [year, setYear] = useState(() => new Date().getFullYear());
   const [lines, setLines] = useState<LineIn[]>([
     { account_code: "1-1100", debit: 0, credit: 0, client_dim_id: null },
@@ -632,10 +636,18 @@ function JournalList({
   onDelete: (id: string) => void;
 }) {
   const [filter, setFilter] = useState("");
+  // Audit 2026-11-11 Phase 3: jurnal setahun bisa ribuan entri; dipaginasi
+  // di server (terbaru dulu), jadi kolom tidak bisa diurutkan per halaman.
+  const [offset, setOffset] = useState(0);
+  useEffect(() => setOffset(0), [year, filter]);
   const entriesQuery = useQuery({
-    queryKey: ["journal", year, filter],
+    queryKey: ["journal", year, filter, offset],
     queryFn: () =>
-      api.get<JournalEntryRow[]>(`/accounting/journal?year=${year}${filter ? `&event_code=${filter}` : ""}`),
+      api.getPaged<JournalEntryRow>(
+        `/accounting/journal?year=${year}&limit=${JOURNAL_PAGE_SIZE}&offset=${offset}` +
+          (filter ? `&event_code=${filter}` : "")
+      ),
+    placeholderData: keepPreviousData,
   });
 
   const columns: Column<JournalEntryRow>[] = [
@@ -644,7 +656,6 @@ function JournalList({
       header: "Tanggal",
       className: "whitespace-nowrap text-xs",
       cell: (e) => formatDate(e.entry_date),
-      sortValue: (e) => e.entry_date,
     },
     {
       key: "desc",
@@ -655,7 +666,6 @@ function JournalList({
           {e.event_code && <span className="ml-1 pill p-gray">{e.event_code}</span>}
         </>
       ),
-      sortValue: (e) => e.description,
     },
     {
       key: "lines",
@@ -678,12 +688,10 @@ function JournalList({
       header: "Jumlah",
       numeric: true,
       cell: (e) => formatRupiah(e.lines.reduce((sum, l) => sum + Number(l.debit), 0)),
-      sortValue: (e) => e.lines.reduce((sum, l) => sum + Number(l.debit), 0),
     },
     {
       key: "status",
       header: "Status",
-      sortValue: (e) => e.status,
       cell: (e) =>
         e.status === "memorial" ? (
           <button onClick={() => onPost(e.id)} className="font-medium hover:opacity-80" style={{ color: "var(--accent)" }}>
@@ -756,13 +764,17 @@ function JournalList({
       </div>
       <DataTable
         label={`Daftar jurnal ${year}`}
-        rows={entriesQuery.data}
+        rows={entriesQuery.data?.data}
         columns={columns}
         rowKey={(e) => e.id}
         query={entriesQuery}
-        defaultSort={{ key: "date", dir: "desc" }}
-        pageSize={50}
         emptyTitle={filter ? "Tidak ada jurnal dari sumber ini." : "Belum ada jurnal."}
+      />
+      <Pagination
+        offset={offset}
+        limit={JOURNAL_PAGE_SIZE}
+        total={entriesQuery.data?.total ?? 0}
+        onOffsetChange={setOffset}
       />
     </section>
   );

@@ -4,6 +4,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Eye, EyeOff, Info, Lock, Mail, Sparkles, ArrowRight } from "lucide-react";
 import { api, safeNextPath, setToken } from "../api/client";
 import { Button, Card } from "../components/ui";
+import { shortcutLabel } from "../lib/platform";
 
 /** Login dua panel ala mockup login.html — hero brand (desktop) + form.
  * Elemen dekoratif tanpa dukungan backend nyata (SSO Google, Magic Link,
@@ -194,6 +195,7 @@ export default function Login() {
                       type="email"
                       required
                       autoFocus
+                      autoComplete="username"
                       placeholder="nama@perusahaan.co.id"
                       className="input h-10 pl-9"
                       value={email}
@@ -227,6 +229,7 @@ export default function Login() {
                       id="password"
                       type={showPassword ? "text" : "password"}
                       required
+                      autoComplete="current-password"
                       placeholder="••••••••"
                       className="input h-10 pl-9 pr-9"
                       value={password}
@@ -238,8 +241,15 @@ export default function Login() {
                       className="absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer rounded-lg p-1.5 hover:opacity-70"
                       style={{ color: "var(--text-muted)" }}
                       title={showPassword ? "Sembunyikan sandi" : "Tampilkan sandi"}
+                      aria-label="Tampilkan kata sandi"
+                      aria-pressed={showPassword}
+                      aria-controls="password"
                     >
-                      {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      {showPassword ? (
+                        <EyeOff className="h-4 w-4" aria-hidden="true" />
+                      ) : (
+                        <Eye className="h-4 w-4" aria-hidden="true" />
+                      )}
                     </button>
                   </div>
                 </div>
@@ -253,7 +263,7 @@ export default function Login() {
                   {loading ? "Memproses..." : "Masuk"}
                 </Button>
                 <p className="hidden text-center text-xs sm:block" style={{ color: "var(--text-muted)" }}>
-                  ⌘ + Enter untuk masuk
+                  Enter atau {shortcutLabel("Enter")} untuk masuk
                 </p>
               </form>
 

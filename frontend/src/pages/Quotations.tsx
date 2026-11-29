@@ -15,6 +15,7 @@ import {
   type PillTab,
   PillTabs,
   promptToast,
+  TruncatedNotice,
 } from "../components/ui";
 import { PageHeader } from "../components/workspace";
 import type { Lead } from "./Leads";
@@ -93,10 +94,11 @@ export default function Quotations() {
     queryKey: ["quotation-templates"],
     queryFn: () => api.get<QuotationTemplateT[]>("/quotation-templates?active_only=true"),
   });
-  const { data: quotations } = useQuery({
+  const { data: quotationsPage } = useQuery({
     queryKey: ["quotations"],
-    queryFn: () => api.get<Quotation[]>("/quotations"),
+    queryFn: () => api.getPaged<Quotation>("/quotations"),
   });
+  const quotations = quotationsPage?.data;
   const [statusTab, setStatusTab] = useState("");
   const filteredQuotations = useMemo(
     () => (quotations ?? []).filter((q) => !statusTab || q.status === statusTab),
@@ -441,6 +443,7 @@ export default function Quotations() {
 
       <PillTabs tabs={statusTabs} value={statusTab} onChange={setStatusTab} />
 
+      <TruncatedNotice shown={quotations?.length} total={quotationsPage?.total} noun="quotation" />
       <DataTable
         label="Daftar quotation"
         rows={filteredQuotations}
