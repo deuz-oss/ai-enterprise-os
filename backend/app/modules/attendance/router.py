@@ -83,6 +83,20 @@ async def import_csv(
     }
 
 
+@router.post("/import/preview", response_model=dict)
+async def import_preview(
+    file: UploadFile,
+    db: Session = Depends(get_db),
+    _user=Depends(get_current_user),
+    _role=Depends(require_roles(*ATTENDANCE_ROLES)),
+):
+    """Triase CSV sebelum diterapkan: tidak menulis apa pun (audit §15 #3)."""
+    from app.core.csv_upload import read_csv_text
+    from app.modules.attendance.triage import triage_text
+
+    return triage_text(db, await read_csv_text(file))
+
+
 @router.post("/summaries/{summary_id}/validate")
 def validate_summary(
     summary_id: str,

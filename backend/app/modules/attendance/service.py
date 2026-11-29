@@ -230,19 +230,31 @@ def _parse_status(value: str) -> AttendanceStatus:
         ) from None
 
 
-async def import_csv(db: Session, file: UploadFile) -> ImportResultOut:
-    """Impor CSV fingerprint; baris gagal dilaporkan tanpa menghentikan lainnya."""
-    from app.core.csv_upload import read_csv_text
+class ParsedRow:
+    """Satu baris CSV yang lolos parsing (belum ditulis)."""
 
-    text = await read_csv_text(file)
+    __slots__ = ("row", "employee", "date", "clock_in", "clock_out", "status", "overtime")
+
+    def __init__(self, row, employee, record_date, clock_in, clock_out, status, overtime):
+        self.row = row
+        self.employee = employee
+        self.date = record_date
+        self.clock_in = clock_in
+        self.clock_out = clock_out
+        self.status = status
+        self.overtime = overtime
+
+
+def parse_import_text(db: Session, text: str) -> tuple[list[ParsedRow], list[ImportRowFailure]]:
+    """Parsing CSV fingerprint TANPA menulis apa pun -- dipakai impor dan
+    triase (pratinjau) supaya aturan validasinya selalu sama."""
     sample = text.splitlines()[0] if text.splitlines() else ""
     delimiter = ";" if sample.count(";") >= sample.count(",") else ","
     reader = csv.DictReader(io.StringIO(text), delimiter=delimiter)
 
-    result = ImportResultOut(inserted=0, updated=0, failed=[])
+    parsed: list[ParsedRow] = []
+    failed: list[ImportRowFailure] = []
     employees_cache: dict[str, Any] = {}
-    touched: dict[tuple, set] = {}
-
     for idx, row in enumerate(reader, start=2):  # baris 1 = header
         employee_no = (row.get("employee_no") or "").strip()
         try:
@@ -271,30 +283,46 @@ async def import_csv(db: Session, file: UploadFile) -> ImportResultOut:
             overtime = int(float(overtime_raw))
             if overtime < 0:
                 raise ValueError("Jam lembur negatif")
-
-            existing = db.execute(
-                select(AttendanceRecord)
-                .where(AttendanceRecord.employee_id == employee.id)
-                .where(AttendanceRecord.date == record_date)
-            ).scalar_one_or_none()
-            record = existing or AttendanceRecord(employee_id=employee.id, date=record_date)
-            record.status = status
-            record.clock_in = clock_in
-            record.clock_out = clock_out
-            record.overtime_hours = overtime
-            record.source = AttendanceSource.impor
-            db.add(record)
-            if existing is None:
-                result.inserted += 1
-            else:
-                result.updated += 1
-            touched.setdefault((employee.id, record_date.year, record_date.month), set()).add(
-                record_date
+            parsed.append(
+                ParsedRow(idx, employee, record_date, clock_in, clock_out, status, overtime)
             )
         except (ValueError, TypeError) as exc:
-            result.failed.append(
-                ImportRowFailure(row=idx, employee_no=employee_no or "-", error=str(exc))
-            )
+            failed.append(ImportRowFailure(row=idx, employee_no=employee_no or "-", error=str(exc)))
+    return parsed, failed
+
+
+async def import_csv(db: Session, file: UploadFile) -> ImportResultOut:
+    """Impor CSV fingerprint; baris gagal dilaporkan tanpa menghentikan lainnya."""
+    from app.core.csv_upload import read_csv_text
+
+    text = await read_csv_text(file)
+    parsed, failed = parse_import_text(db, text)
+
+    result = ImportResultOut(inserted=0, updated=0, failed=failed)
+    touched: dict[tuple, set] = {}
+    for item in parsed:
+        employee = item.employee
+        existing = db.execute(
+            select(AttendanceRecord)
+            .where(AttendanceRecord.employee_id == employee.id)
+            .where(AttendanceRecord.date == item.date)
+        ).scalar_one_or_none()
+        record = existing or AttendanceRecord(employee_id=employee.id, date=item.date)
+        record.status = item.status
+        record.clock_in = item.clock_in
+        record.clock_out = item.clock_out
+        record.overtime_hours = item.overtime
+        record.source = AttendanceSource.impor
+        db.add(record)
+        # Flush per baris: baris duplikat (karyawan+tanggal sama) di file yang
+        # sama harus menemukan record baris sebelumnya, bukan membuat dua
+        # record yang bentrok di UniqueConstraint saat commit.
+        db.flush()
+        if existing is None:
+            result.inserted += 1
+        else:
+            result.updated += 1
+        touched.setdefault((employee.id, item.date.year, item.date.month), set()).add(item.date)
 
     db.commit()
     for (employee_id, year, month), _dates in touched.items():

@@ -5,6 +5,7 @@ import { type Column, DataTable, PeriodPicker, PreflightAlert, TruncatedNotice }
 import { api, downloadFile, formatDate, formatTime } from "../api/client";
 import { Calendar, CheckCircle2, XCircle } from "lucide-react";
 import { CalloutBlock, PageHeader, PropertiesPanel, PropertyRow } from "../components/workspace";
+import { AttendanceImportTriage, type ImportTriage } from "../components/AttendanceImportTriage";
 
 interface EmployeeRow {
   id: string;
@@ -93,6 +94,8 @@ export default function Attendance() {
   });
   const [view, setView] = useState<"tabel" | "kalender">("tabel");
   const [importResult, setImportResult] = useState<ImportResult | null>(null);
+  // Audit 2026-11-11 §15 #3: file diperiksa dulu (pratinjau), baru diterapkan.
+  const [triage, setTriage] = useState<{ file: File; result: ImportTriage } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const { data: employees, total: employeesTotal, truncated: employeesTruncated } =
@@ -128,6 +131,18 @@ export default function Attendance() {
     },
   });
 
+  const previewCsv = useMutation({
+    mutationFn: async (file: File) => {
+      const form = new FormData();
+      form.append("file", file);
+      return { file, result: await api.upload<ImportTriage>("/attendance/import/preview", form) };
+    },
+    onSuccess: (data) => {
+      setImportResult(null);
+      setTriage(data);
+    },
+  });
+
   const importCsv = useMutation({
     mutationFn: async (file: File) => {
       const form = new FormData();
@@ -136,6 +151,8 @@ export default function Attendance() {
     },
     onSuccess: (data) => {
       setImportResult(data);
+      setTriage(null);
+      if (fileRef.current) fileRef.current.value = "";
       qc.invalidateQueries({ queryKey: ["attendance-records"] });
       qc.invalidateQueries({ queryKey: ["attendance-summaries"] });
       if (fileRef.current) fileRef.current.value = "";
@@ -483,12 +500,21 @@ export default function Attendance() {
             className="btn-secondary"
             onClick={() => {
               const file = fileRef.current?.files?.[0];
-              if (file) importCsv.mutate(file);
+              if (file) previewCsv.mutate(file);
             }}
+            disabled={previewCsv.isPending}
           >
-            Upload & Impor
+            {previewCsv.isPending ? "Memeriksa…" : "Periksa File"}
           </button>
         </div>
+        {triage && (
+          <AttendanceImportTriage
+            triage={triage.result}
+            applying={importCsv.isPending}
+            onApply={() => importCsv.mutate(triage.file)}
+            onCancel={() => setTriage(null)}
+          />
+        )}
         {importResult && (
           <div className="mt-3">
             <PropertiesPanel>
