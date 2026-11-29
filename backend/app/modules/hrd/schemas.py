@@ -498,3 +498,9 @@ class VaccineRecordOut(BaseModel):
     vaccinated_at: date
     location: str | None
     created_at: datetime
+
+
+class SalaryImpactIn(BaseModel):
+    """Gaji pokok yang sedang dipertimbangkan (belum disimpan)."""
+
+    base_salary: float = Field(..., ge=0, le=10_000_000_000)

@@ -45,6 +45,7 @@ from app.modules.hrd.schemas import (
     OnboardingInviteCreate,
     OnboardingInviteOut,
     OnboardingSubmitIn,
+    SalaryImpactIn,
     VaccineRecordCreate,
     VaccineRecordOut,
     WarningLetterOut,
@@ -332,6 +333,16 @@ def get_employee(
 @router.patch("/{employee_id}", response_model=EmployeeOut)
 def update_employee(employee_id: str, payload: EmployeeUpdate, db: Session = Depends(get_db)):
     return service.update_employee(db, employee_id, payload)
+
+
+@router.post("/{employee_id}/salary-impact")
+def salary_impact(employee_id: str, payload: SalaryImpactIn, db: Session = Depends(get_db)):
+    """Pratinjau dampak gaji pokok baru ke BPJS, PPh 21, dan take-home
+    (audit 2026-11-11 §15 #4). Tidak menyimpan apa pun."""
+    from app.modules.payroll.pay_change import salary_change_impact
+
+    employee = service.get_employee(db, employee_id)
+    return salary_change_impact(db, employee, payload.base_salary)
 
 
 @router.delete("/{employee_id}", status_code=204)
