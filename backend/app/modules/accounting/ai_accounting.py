@@ -113,7 +113,9 @@ def close_checklist(db: Session, year: int, month: int) -> dict:
             {
                 "code": "payroll_without_journal",
                 "severity": "info",
-                "detail": f"{len(missing_payroll_journal)} payrol disetujui klien tapi belum final",
+                "detail": (
+                    f"{len(missing_payroll_journal)} payroll disetujui klien tapi belum final"
+                ),
                 "items": [f"{r.month}/{r.year}" for r in missing_payroll_journal],
             }
         )

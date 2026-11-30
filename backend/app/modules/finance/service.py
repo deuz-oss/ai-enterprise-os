@@ -119,15 +119,15 @@ def _resolve_billing_run(
     if run_id is not None:
         run = db.get(PayrollRun, parse_uuid(str(run_id)))
         if run is None:
-            raise HTTPException(status_code=404, detail="Payrol tidak ditemukan")
+            raise HTTPException(status_code=404, detail="Payroll tidak ditemukan")
         if run.client_id is not None and run.client_id != client_id:
-            raise HTTPException(status_code=422, detail="Payrol proyek ini milik klien lain")
+            raise HTTPException(status_code=422, detail="Payroll proyek ini milik klien lain")
         return run
     run = select_billing_run(db, client_id, year, month)
     if run is None:
         raise errors.rejection(
             422,
-            f"Belum ada payrol periode {month}/{year} untuk ditagihkan",
+            f"Belum ada payroll periode {month}/{year} untuk ditagihkan",
             errors.INVOICE_NO_PAYROLL,
         )
     return run
@@ -146,7 +146,7 @@ def payroll_total_for_run(db: Session, run: PayrollRun, client_id: UUID) -> floa
         if not rows:
             raise HTTPException(
                 status_code=422,
-                detail=f"Belum ada slip gaji pada payrol {str(run.id)[:8]} untuk ditagihkan",
+                detail=f"Belum ada slip gaji pada payroll {str(run.id)[:8]} untuk ditagihkan",
             )
         comps = db.execute(
             select(PayslipComponent.ctype, func.coalesce(func.sum(PayslipComponent.amount), 0))

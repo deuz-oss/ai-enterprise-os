@@ -53,7 +53,7 @@ class RunCreate(BaseModel):
     @model_validator(mode="after")
     def _proyek_needs_client(self) -> "RunCreate":
         if self.run_type == PayrollRunType.proyek and self.client_id is None:
-            raise ValueError("Payrol proyek wajib memilih klien")
+            raise ValueError("Payroll proyek wajib memilih klien")
         if self.run_type == PayrollRunType.internal:
             self.client_id = None
         return self

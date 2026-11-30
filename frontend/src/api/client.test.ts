@@ -23,6 +23,17 @@ describe("formatErrorDetail", () => {
     );
   });
 
+  it("value_error dari validator backend -> pesan saja, tanpa nama field/prefix Pydantic", () => {
+    const detail = [
+      {
+        type: "value_error",
+        loc: ["body", "end_date"],
+        msg: "Value error, Tanggal selesai sebelum tanggal mulai",
+      },
+    ];
+    expect(formatErrorDetail(detail, "x")).toBe("Tanggal selesai sebelum tanggal mulai");
+  });
+
   it("bentuk tak dikenal / kosong -> fallback", () => {
     expect(formatErrorDetail(null, "Gagal")).toBe("Gagal");
     expect(formatErrorDetail("", "Gagal")).toBe("Gagal");

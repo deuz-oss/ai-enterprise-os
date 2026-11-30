@@ -159,7 +159,15 @@ def notify(
     _queue_email(db, user_id, title, body)
 
 
-def notify_hr_users(db: Session, *, title: str, body: str | None, entity_id=None) -> int:
+def notify_hr_users(
+    db: Session,
+    *,
+    title: str,
+    body: str | None,
+    entity_id=None,
+    entity_type: str = "leave_request",
+    category: str = "leave",
+) -> int:
     """Beri tahu semua admin & HR aktif dalam tenant yang sedang aktif."""
     from app.core.tenancy import get_tenant
 
@@ -183,8 +191,8 @@ def notify_hr_users(db: Session, *, title: str, body: str | None, entity_id=None
             user_id=uid,
             title=title,
             body=body,
-            category="leave",
-            entity_type="leave_request",
+            category=category,
+            entity_type=entity_type,
             entity_id=entity_id,
         )
     return len(recipients)

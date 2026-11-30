@@ -1,7 +1,7 @@
 from datetime import date, datetime, time
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.modules.recruitment.models import (
     CandidateStatus,
@@ -48,14 +48,20 @@ class ScreeningQuestion(BaseModel):
     required: bool = True
 
 
+def check_salary_range(salary_min: float | None, salary_max: float | None) -> None:
+    """Rentang gaji job order: min tidak boleh melebihi max (QA 2026-11-30)."""
+    if salary_min is not None and salary_max is not None and salary_min > salary_max:
+        raise ValueError("Gaji min tidak boleh melebihi gaji max")
+
+
 class JobOrderCreate(BaseModel):
     client_id: UUID
     title: str
-    headcount: int = 1
+    headcount: int = Field(1, ge=1)
     description: str | None = None
     requirements: str | None = None
-    salary_min: float | None = None
-    salary_max: float | None = None
+    salary_min: float | None = Field(None, ge=0)
+    salary_max: float | None = Field(None, ge=0)
     due_date: date | None = None
     request_id: str | None = None  # kosong -> auto-generate JO/{tahun}/{urutan}
     request_date: date | None = None  # kosong -> default hari ini
@@ -82,14 +88,19 @@ class JobOrderCreate(BaseModel):
     level: str | None = None
     package_detail: str | None = None
 
+    @model_validator(mode="after")
+    def _salary_range(self):
+        check_salary_range(self.salary_min, self.salary_max)
+        return self
+
 
 class JobOrderUpdate(BaseModel):
     title: str | None = None
-    headcount: int | None = None
+    headcount: int | None = Field(None, ge=1)
     description: str | None = None
     requirements: str | None = None
-    salary_min: float | None = None
-    salary_max: float | None = None
+    salary_min: float | None = Field(None, ge=0)
+    salary_max: float | None = Field(None, ge=0)
     due_date: date | None = None
     status: JobOrderStatus | None = None
     request_id: str | None = None

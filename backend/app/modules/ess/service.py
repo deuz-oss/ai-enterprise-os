@@ -32,6 +32,28 @@ from app.modules.payroll.models import (
     Payslip,
 )
 
+_LEAVE_LABELS = {
+    "cuti_tahunan": "Cuti Tahunan",
+    "izin": "Izin",
+    "sakit": "Sakit",
+    "cuti_tak_berbayar": "Cuti Tak Berbayar",
+}
+_BULAN_SINGKAT = [
+    "Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des",
+]  # fmt: skip
+
+
+def _fmt_tanggal(d: date) -> str:
+    return f"{d.day} {_BULAN_SINGKAT[d.month - 1]} {d.year}"
+
+
+def _leave_summary(leave) -> str:
+    """Teks cuti siap baca untuk notifikasi: "Cuti Tahunan 14 Des 2026 s.d. 15 Des 2026"."""
+    label = _LEAVE_LABELS.get(leave.leave_type.value, leave.leave_type.value)
+    if leave.start_date == leave.end_date:
+        return f"{label} {_fmt_tanggal(leave.start_date)}"
+    return f"{label} {_fmt_tanggal(leave.start_date)} s.d. {_fmt_tanggal(leave.end_date)}"
+
 
 def get_own_employee(db: Session, user) -> Employee:
     """Satu-satunya pintu data portal: karyawan tertaut ke akun login sendiri."""
@@ -454,10 +476,7 @@ def create_leave_request(db: Session, user, payload: LeaveCreate) -> LeaveReques
     notification_service.notify_hr_users(
         db,
         title="Pengajuan cuti/izin baru",
-        body=(
-            f"{employee.full_name} ({employee.employee_no}) mengajukan "
-            f"{leave.leave_type.value} {leave.start_date} s.d. {leave.end_date}"
-        ),
+        body=(f"{employee.full_name} ({employee.employee_no}) mengajukan {_leave_summary(leave)}"),
         entity_id=leave.id,
     )
     return leave
@@ -695,6 +714,8 @@ def create_attendance_correction(
             f"{correction.requested_overtime_hours} jam lembur"
         ),
         entity_id=correction.id,
+        entity_type="attendance_correction",
+        category="attendance",
     )
     return correction
 
@@ -878,7 +899,7 @@ def decide_leave_request(
             user_id=leave.employee.user_id,
             title=f"Pengajuan cuti Anda {keputusan}",
             body=(
-                f"{leave.leave_type.value} {leave.start_date} s.d. {leave.end_date}"
+                _leave_summary(leave)
                 + (f" — catatan: {leave.decision_note}" if leave.decision_note else "")
             ),
             category="leave",
