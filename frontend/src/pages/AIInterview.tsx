@@ -5,6 +5,7 @@ import { PageHeader } from "../components/workspace";
 import { BlacklistBadge, KpiCard } from "../components/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, formatDate } from "../api/client";
+import { toast } from "sonner";
 import { RecordingPlayer, type SeekRequest } from "../components/RecordingPlayer";
 import { CandidateVideoPlayer } from "../components/CandidateVideoPlayer";
 import { DialogueTranscript, ReportSummary, ScoreRing } from "../components/interview/InterviewReport";
@@ -85,6 +86,8 @@ interface InterviewResponse {
   ai_narrative: string | null;
   ai_model: string | null;
   review_status: "menunggu_review" | "disetujui" | "disesuaikan" | "ditolak";
+  /** Token tautan kandidat; hanya ada selama undangan masih bisa dipakai. */
+  invite_token?: string | null;
   reviewed_by: string | null;
   reviewed_at: string | null;
   review_notes: string | null;
@@ -350,6 +353,36 @@ const STATUS_PILL: Record<string, string> = {
   dinilai: "p-green",
   kedaluwarsa: "p-red",
 };
+
+const STATUS_LABEL: Record<string, string> = {
+  diundang: "Diundang",
+  berlangsung: "Berlangsung",
+  terkirim: "Terkirim",
+  dinilai: "Dinilai",
+  kedaluwarsa: "Kedaluwarsa",
+};
+
+const REVIEW_LABEL: Record<string, string> = {
+  menunggu_review: "Menunggu review",
+  disetujui: "Disetujui",
+  disesuaikan: "Disesuaikan",
+  ditolak: "Ditolak",
+};
+
+/** Tautan sesi kandidat dari origin app yang sedang dipakai petugas. */
+export function interviewLink(token: string, origin: string = window.location.origin): string {
+  return `${origin}/ai-interview/session/${token}`;
+}
+
+async function copyInterviewLink(token: string) {
+  const link = interviewLink(token);
+  try {
+    await navigator.clipboard.writeText(link);
+    toast.success("Tautan interview disalin. Kirim ke kandidat lewat kanal resmi.");
+  } catch {
+    toast.message("Salin tautan ini secara manual:", { description: link, duration: 20000 });
+  }
+}
 
 const REVIEW_PILL: Record<string, string> = {
   menunggu_review: "p-yellow",
@@ -922,13 +955,24 @@ export default function AIInterview() {
 
   const inviteCandidates = useMutation({
     mutationFn: () =>
-      api.post(`/ai-interview/templates/${selectedId}/invite`, {
-        candidate_ids: candidateIds,
-        expires_in_hours: 72,
-      }),
-    onSuccess: () => {
+      api.post<{ invited: { email_sent: boolean }[]; skipped: { reason: string }[] }>(
+        `/ai-interview/templates/${selectedId}/invite`,
+        { candidate_ids: candidateIds, expires_in_hours: 72 }
+      ),
+    onSuccess: (res) => {
       setCandidateIds([]);
       invalidateResponses();
+      const notEmailed = res.invited.filter((i) => !i.email_sent).length;
+      if (notEmailed > 0) {
+        toast.warning(
+          `${notEmailed} undangan tidak terkirim lewat email (email belum diatur / kandidat tanpa email). ` +
+            'Pakai "Salin tautan" di daftar Response Kandidat.',
+          { duration: 10000 }
+        );
+      } else if (res.invited.length > 0) {
+        toast.success(`${res.invited.length} kandidat diundang lewat email.`);
+      }
+      for (const s of res.skipped) toast.error(s.reason);
     },
   });
 
@@ -1257,8 +1301,12 @@ export default function AIInterview() {
                         {candidateName(r.candidate_id)}
                       </p>
                       <div className="mt-1 flex gap-2">
-                        <span className={`pill ${STATUS_PILL[r.status]}`}>{r.status}</span>
-                        <span className={`pill ${REVIEW_PILL[r.review_status]}`}>{r.review_status}</span>
+                        <span className={`pill ${STATUS_PILL[r.status]}`}>{STATUS_LABEL[r.status] ?? r.status}</span>
+                        {(r.status === "terkirim" || r.status === "dinilai") && (
+                          <span className={`pill ${REVIEW_PILL[r.review_status]}`}>
+                            {REVIEW_LABEL[r.review_status] ?? r.review_status}
+                          </span>
+                        )}
                         {r.ai_score_overall !== null ? (
                           <span
                             className="pill p-blue"
@@ -1299,6 +1347,16 @@ export default function AIInterview() {
                       </div>
                     </div>
                     <div className="flex gap-2">
+                      {r.invite_token && (
+                        <button
+                          type="button"
+                          className="btn-secondary py-1 text-xs"
+                          title={interviewLink(r.invite_token)}
+                          onClick={() => void copyInterviewLink(r.invite_token as string)}
+                        >
+                          Salin tautan
+                        </button>
+                      )}
                       {!r.data_purged_at && (r.status === "terkirim" || r.status === "dinilai") && (
                         <button
                           className="btn-secondary py-1 text-xs"

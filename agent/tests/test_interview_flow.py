@@ -15,6 +15,7 @@ from interview_flow import (  # noqa: E402
     InterviewFlow,
     TurnClock,
     build_instructions,
+    count_answer_turns,
     format_transcript,
     last_candidate_turn,
 )
@@ -314,3 +315,51 @@ def test_disowned_lines_are_labelled_not_quotable():
     assert lines[1] == f"{DISOWNED_SPEAKER}: suara tv"
     # Backend hanya mengutip baris berawalan "Kandidat:" sebagai bukti.
     assert not lines[1].startswith("Kandidat:")
+
+
+# ---------- Sela pendek saat pertanyaan dibacakan (uji E2E 2026-11-30) ----------
+
+
+def test_sela_pendek_saat_pertanyaan_terpotong_bukan_jawaban():
+    items = [
+        ("assistant", "Halo, saya Sari. Langsung saja, pertanyaan", True, "a1"),
+        ("user", "Halo? Iya, saya siap mulai interview.", False, "u1"),
+    ]
+    assert count_answer_turns(items, set()) == 0
+
+
+def test_jawaban_panjang_yang_memotong_tetap_dihitung():
+    long = "Saya tiga tahun jadi operator mesin injection di pabrik plastik Cikarang dengan target"
+    items = [
+        ("assistant", "Ceritakan pengalaman", True, "a1"),
+        ("user", long, False, "u1"),
+    ]
+    assert count_answer_turns(items, set()) == 1
+
+
+def test_sela_pendek_setelah_ucapan_utuh_dihitung_dan_disowned_tidak():
+    items = [
+        ("assistant", "Ceritakan pengalaman Anda.", False, "a1"),
+        ("user", "Belum pernah.", False, "u1"),
+        ("assistant", "Baik.", False, "a2"),
+        ("user", "suara tv", False, "u2"),
+    ]
+    assert count_answer_turns(items, {"u2"}) == 1
+
+
+def test_pertanyaan_dua_tidak_terlewat_saat_kandidat_menyela_pertanyaan_satu():
+    flow = InterviewFlow(questions=QUESTIONS)
+    flow.opening_instruction(history_len=0)  # pertanyaan 1 aktif
+    interrupted = [
+        ("assistant", "Halo... langsung saja, pertanyaan", True, "a1"),
+        ("user", "Iya, saya siap.", False, "u1"),
+    ]
+    turns = count_answer_turns(interrupted, set())
+    refusal = flow.next_question(history_len=2, user_turns=turns)
+    assert "belum menjawab pertanyaan 1" in refusal
+    assert flow.index == 0
+
+
+def test_instruksi_memuat_gaya_bicara_lisan():
+    text = build_instructions({"title": "T", "questions": []})
+    assert "GAYA BICARA" in text
