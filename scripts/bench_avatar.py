@@ -680,7 +680,7 @@ async def poll_gpu(
             )
         try:
             await asyncio.wait_for(stop.wait(), args.gpu_poll_sec)
-        except TimeoutError:
+        except TimeoutError:  # 3.10: belum alias
             pass
 
 

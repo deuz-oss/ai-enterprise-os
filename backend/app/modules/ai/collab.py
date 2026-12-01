@@ -196,7 +196,7 @@ def _staff_context(db: Session) -> list[str]:
         .all()
     )
     for r in runs:
-        parts.append(f"Payrol terakhir {r.month}/{r.year}: {r.status.value}")
+        parts.append(f"Payroll terakhir {r.month}/{r.year}: {r.status.value}")
 
     from app.modules.accounting.service import income_statement
 
@@ -372,7 +372,7 @@ def daily_digest(db: Session, user) -> dict:
             items.append(
                 {
                     "type": "payroll_klien",
-                    "detail": f"{len(submitted_runs)} payrol proyek menunggu persetujuan klien",
+                    "detail": f"{len(submitted_runs)} payroll proyek menunggu persetujuan klien",
                     "refs": [f"{r.month}/{r.year}" for r in submitted_runs[:5]],
                 }
             )

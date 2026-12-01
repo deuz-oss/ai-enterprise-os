@@ -15,6 +15,7 @@ import {
   TruncatedNotice,
 } from "../components/ui";
 import { PageHeader } from "../components/workspace";
+import { TemplateManager } from "../components/TemplateManager";
 import type { Lead } from "./Leads";
 
 /** Agreement generator (PRD Fase 20 item 3-4) — sama pola dengan
@@ -366,6 +367,10 @@ export default function Agreements() {
         </Button>
       </div>
 
+      {(showForm || templates?.length === 0) && (
+        <TemplateManager endpoint="/agreement-templates" queryKey="agreement-templates" noun="agreement" />
+      )}
+
       {showForm && (
         <Card>
           <form onSubmit={handleCreate} className="space-y-3">
@@ -412,8 +417,8 @@ export default function Agreements() {
             )}
             {templates?.length === 0 && (
               <p className="text-xs" style={{ color: "var(--text-muted)" }}>
-                Belum ada template agreement aktif. Buat template dulu lewat API
-                /agreement-templates.
+                Belum ada template agreement aktif. Buat dulu lewat kartu "Template agreement" di
+                atas (tombol "Kelola template").
               </p>
             )}
             <Button

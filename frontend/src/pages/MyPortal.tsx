@@ -708,6 +708,7 @@ export default function MyPortal() {
     qc.invalidateQueries({ queryKey: ["me-attendance"] });
   };
 
+  const [leaveStart, setLeaveStart] = useState("");
   const submitLeave = useMutation({
     meta: { errorHandled: true },
     mutationFn: (body: Record<string, unknown>) => api.post("/me/leave-requests", body),
@@ -1127,7 +1128,12 @@ export default function MyPortal() {
               requested_present_days: Number(form.get("present_days") || 0),
               requested_overtime_hours: Number(form.get("overtime_hours") || 0),
               reason: form.get("reason") || null,
-            }, { onSuccess: () => formEl.reset() });
+            }, {
+              onSuccess: () => {
+                formEl.reset();
+                setLeaveStart("");
+              },
+            });
           }}
         >
           {/* Label terlihat: dulu placeholder saja, padahal bulan/tahun berisi
@@ -1281,7 +1287,7 @@ export default function MyPortal() {
           }}
         >
 <label className="space-y-1 text-xs font-medium" style={{ color: "var(--th-color)" }}>
-            <span>Jenis</span>
+            <span className="block">Jenis</span>
             <select name="leave_type" className="input w-auto" defaultValue="cuti_tahunan">
               {LEAVE_TYPES.map((t) => (
                 <option key={t.value} value={t.value}>
@@ -1292,11 +1298,17 @@ export default function MyPortal() {
           </label>
           <label className="space-y-1 text-xs font-medium" style={{ color: "var(--th-color)" }}>
             <span>Mulai</span>
-            <input name="start_date" type="date" required className="input" />
+            <input
+              name="start_date"
+              type="date"
+              required
+              className="input"
+              onChange={(e) => setLeaveStart(e.target.value)}
+            />
           </label>
           <label className="space-y-1 text-xs font-medium" style={{ color: "var(--th-color)" }}>
             <span>Sampai</span>
-            <input name="end_date" type="date" required className="input" />
+            <input name="end_date" type="date" required min={leaveStart || undefined} className="input" />
           </label>
           <label className="space-y-1 text-xs font-medium" style={{ color: "var(--th-color)" }}>
             <span>Alasan (opsional)</span>

@@ -1,7 +1,7 @@
 import { ComplianceDigestCard } from "../components/ComplianceDigest";
 import { useMe } from "../api/auth";
 import { FormEvent, useEffect, useMemo, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { UrlFilterBar } from "../components/UrlFilterBar";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { EMPLOYEE_LOOKUP_LIMIT, useEmployeeLookup } from "../api/employees";
@@ -11,6 +11,7 @@ import { PageHeader } from "../components/workspace";
 import {
   type Column,
   DataTable,
+  FormField,
   KpiStrip,
   PeriodPicker,
   type PillTab,
@@ -278,6 +279,20 @@ export default function Employees() {
     queryFn: () => api.get<LeaveRequestRow[]>("/employees/leave-requests"),
     enabled: !isOpsOnly,
   });
+  // Tautan notifikasi "Pengajuan cuti/izin baru" -> /employees#pengajuan-cuti:
+  // SPA tidak menggulir ke hash sendiri, dan kartunya baru ada setelah data
+  // pengajuan dimuat.
+  const { hash } = useLocation();
+  useEffect(() => {
+    if (hash !== "#pengajuan-cuti" || (leaveRequests ?? []).length === 0) return;
+    // Tunda sebentar: tabel karyawan di atasnya masih bisa bertambah tinggi
+    // setelah render pertama, jadi gulir setelah tata letak tenang.
+    const t = window.setTimeout(
+      () => document.getElementById("pengajuan-cuti")?.scrollIntoView({ block: "start", behavior: "smooth" }),
+      300
+    );
+    return () => window.clearTimeout(t);
+  }, [hash, leaveRequests]);
   const { data: attendanceCorrections } = useQuery({
     queryKey: ["attendance-corrections"],
     queryFn: () => api.get<AttendanceCorrectionRow[]>("/employees/attendance-corrections"),
@@ -342,6 +357,7 @@ export default function Employees() {
     const form = new FormData(e.currentTarget);
     createEmployee.mutate({
       full_name: form.get("full_name"),
+      employee_no: String(form.get("employee_no") ?? "").trim() || null,
       phone: form.get("phone") || null,
       ktp_no: form.get("ktp_no") || null,
       npwp_no: form.get("npwp_no") || null,
@@ -566,22 +582,64 @@ export default function Employees() {
 
       {showForm && (
         <form onSubmit={handleCreate} className="card grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <input name="full_name" required placeholder="Nama lengkap *" className="input" />
-          <input name="phone" placeholder="Telepon" className="input" />
-          <input name="join_date" type="date" placeholder="Tanggal masuk" className="input" />
-          <input name="ktp_no" placeholder="No. KTP" className="input" />
-          <input name="npwp_no" placeholder="No. NPWP" className="input" />
-          <select name="jkk_risk_category" defaultValue="" className="input">
-            <option value="">Kelas risiko JKK (default II)</option>
-            {[1, 2, 3, 4, 5].map((k) => (
-              <option key={k} value={k}>
-                Kelas {["I", "II", "III", "IV", "V"][k - 1]}
-              </option>
-            ))}
-          </select>
-          <p className="self-center text-xs" style={{ color: "var(--text-muted)" }}>
-            Nomor induk karyawan dibuat otomatis bila dikosongkan.
-          </p>
+          <FormField label="Nama lengkap" required>
+            {(f) => <input {...f} name="full_name" className="input" autoComplete="off" />}
+          </FormField>
+          <FormField label="No. induk karyawan" hint="Kosongkan agar dibuat otomatis (EMP-xxxx).">
+            {(f) => <input {...f} name="employee_no" className="input" autoComplete="off" />}
+          </FormField>
+          <FormField label="Tanggal masuk">
+            {(f) => <input {...f} name="join_date" type="date" className="input" />}
+          </FormField>
+          <FormField label="Telepon" hint="Angka, mis. 081234567890 atau +62 812-3456-7890.">
+            {(f) => (
+              <input
+                {...f}
+                name="phone"
+                type="tel"
+                inputMode="tel"
+                pattern="[+]?[0-9 \(\)\-]{8,20}"
+                title="No. telepon berupa angka 8-15 digit"
+                className="input"
+              />
+            )}
+          </FormField>
+          <FormField label="No. KTP (NIK)" hint="16 digit angka.">
+            {(f) => (
+              <input
+                {...f}
+                name="ktp_no"
+                inputMode="numeric"
+                pattern="[0-9 .\-]{16,22}"
+                title="No. KTP harus 16 digit angka"
+                className="input font-mono"
+              />
+            )}
+          </FormField>
+          <FormField label="No. NPWP" hint="15 atau 16 digit angka.">
+            {(f) => (
+              <input
+                {...f}
+                name="npwp_no"
+                inputMode="numeric"
+                pattern="[0-9 .\-]{15,22}"
+                title="No. NPWP harus 15 atau 16 digit angka"
+                className="input font-mono"
+              />
+            )}
+          </FormField>
+          <FormField label="Kelas risiko JKK">
+            {(f) => (
+              <select {...f} name="jkk_risk_category" defaultValue="" className="input">
+                <option value="">Default (Kelas II)</option>
+                {[1, 2, 3, 4, 5].map((k) => (
+                  <option key={k} value={k}>
+                    Kelas {["I", "II", "III", "IV", "V"][k - 1]}
+                  </option>
+                ))}
+              </select>
+            )}
+          </FormField>
           <button type="submit" disabled={createEmployee.isPending} className="btn sm:col-span-3">
             Simpan Karyawan
           </button>
@@ -763,7 +821,7 @@ export default function Employees() {
       )}
 
       {(leaveRequests ?? []).length > 0 && (
-        <div className="card overflow-x-auto p-0">
+        <div id="pengajuan-cuti" className="card scroll-mt-20 overflow-x-auto p-0">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b p-4" style={{ borderColor: "var(--border)" }}>
             <h2 className="font-semibold" style={{ color: "var(--text)" }}>Pengajuan Cuti / Izin</h2>
             <div className="flex flex-wrap items-center gap-2">

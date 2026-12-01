@@ -357,6 +357,10 @@ export default function EmployeeDetail() {
     | "bpjs_kesehatan"
     | "bpjs_ketenagakerjaan"
     | "cuti_saldo"
+    | "phone"
+    | "join_date"
+    | "ktp_no"
+    | "npwp_no"
     | null;
   const [editingField, setEditingField] = useState<SummaryEditKey>(null);
 
@@ -931,7 +935,105 @@ export default function EmployeeDetail() {
                 <PropertyRow icon={Gift} label="Kode Referral">
                   <span className="font-mono text-xs">{employee.referral_code ?? "—"}</span>
                 </PropertyRow>
-                <PropertyRow icon={Phone} label="Telepon">{employee.phone ?? "—"}</PropertyRow>
+                <EditableRow
+                  icon={Phone}
+                  label="Telepon"
+                  editing={editingField === "phone"}
+                  onEdit={() => setEditingField("phone")}
+                  onCancel={() => setEditingField(null)}
+                  view={employee.phone ?? "—"}
+                >
+                  <form
+                    className="flex items-center gap-2"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const value = String(new FormData(e.currentTarget).get("phone") ?? "").trim();
+                      updateEmployee.mutate(
+                        { empId: id, body: { phone: value || null } },
+                        { onSuccess: () => setEditingField(null) }
+                      );
+                    }}
+                  >
+                    <input
+                      autoFocus
+                      name="phone"
+                      aria-label="Telepon"
+                      defaultValue={employee.phone ?? ""}
+                      type="tel"
+                      inputMode="tel"
+                      className="input w-auto py-1 text-xs"
+                    />
+                    <button disabled={updateEmployee.isPending} className="btn-secondary py-1 text-xs">
+                      Simpan
+                    </button>
+                  </form>
+                </EditableRow>
+                <EditableRow
+                  icon={IdCard}
+                  label="No. KTP"
+                  editing={editingField === "ktp_no"}
+                  onEdit={() => setEditingField("ktp_no")}
+                  onCancel={() => setEditingField(null)}
+                  view={<span className="font-mono text-xs">{employee.ktp_no ?? "—"}</span>}
+                >
+                  <form
+                    className="flex items-center gap-2"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const value = String(new FormData(e.currentTarget).get("ktp_no") ?? "").trim();
+                      updateEmployee.mutate(
+                        { empId: id, body: { ktp_no: value || null } },
+                        { onSuccess: () => setEditingField(null) }
+                      );
+                    }}
+                  >
+                    <input
+                      autoFocus
+                      name="ktp_no"
+                      aria-label="No. KTP"
+                      defaultValue={employee.ktp_no ?? ""}
+                      inputMode="numeric"
+                      placeholder="16 digit"
+                      className="input w-auto py-1 font-mono text-xs"
+                    />
+                    <button disabled={updateEmployee.isPending} className="btn-secondary py-1 text-xs">
+                      Simpan
+                    </button>
+                  </form>
+                </EditableRow>
+                <EditableRow
+                  icon={IdCard}
+                  label="No. NPWP"
+                  editing={editingField === "npwp_no"}
+                  onEdit={() => setEditingField("npwp_no")}
+                  onCancel={() => setEditingField(null)}
+                  view={<span className="font-mono text-xs">{employee.npwp_no ?? "—"}</span>}
+                >
+                  <form
+                    className="flex items-center gap-2"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const value = String(new FormData(e.currentTarget).get("npwp_no") ?? "").trim();
+                      updateEmployee.mutate(
+                        { empId: id, body: { npwp_no: value || null } },
+                        { onSuccess: () => setEditingField(null) }
+                      );
+                    }}
+                  >
+                    <input
+                      autoFocus
+                      name="npwp_no"
+                      aria-label="No. NPWP"
+                      defaultValue={employee.npwp_no ?? ""}
+                      inputMode="numeric"
+                      placeholder="15/16 digit"
+                      className="input w-auto py-1 font-mono text-xs"
+                    />
+                    <button disabled={updateEmployee.isPending} className="btn-secondary py-1 text-xs">
+                      Simpan
+                    </button>
+                  </form>
+                </EditableRow>
                 <EditableRow
                   icon={Mail}
                   label="Email"
@@ -963,7 +1065,38 @@ export default function EmployeeDetail() {
                     </button>
                   </form>
                 </EditableRow>
-                <PropertyRow icon={Calendar} label="Tanggal Masuk">{employee.join_date ?? "—"}</PropertyRow>
+                <EditableRow
+                  icon={Calendar}
+                  label="Tanggal Masuk"
+                  editing={editingField === "join_date"}
+                  onEdit={() => setEditingField("join_date")}
+                  onCancel={() => setEditingField(null)}
+                  view={employee.join_date ? formatDate(employee.join_date) : "—"}
+                >
+                  <form
+                    className="flex items-center gap-2"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const value = String(new FormData(e.currentTarget).get("join_date") ?? "").trim();
+                      updateEmployee.mutate(
+                        { empId: id, body: { join_date: value || null } },
+                        { onSuccess: () => setEditingField(null) }
+                      );
+                    }}
+                  >
+                    <input
+                      autoFocus
+                      name="join_date"
+                      aria-label="Tanggal masuk"
+                      defaultValue={employee.join_date ?? ""}
+                      type="date"
+                      className="input w-auto py-1 text-xs"
+                    />
+                    <button disabled={updateEmployee.isPending} className="btn-secondary py-1 text-xs">
+                      Simpan
+                    </button>
+                  </form>
+                </EditableRow>
                 <PropertyRow icon={Tag} label="Status">
                   <span className={`badge ${employee.status === "aktif" ? "pill p-green" : "pill p-gray"}`}>
                     {employee.status}

@@ -183,6 +183,10 @@ def update_job_order(db: Session, jo_id: str, payload: JobOrderUpdate) -> JobOrd
         jo.working_days_json = json.dumps(working_days) if working_days else None
     for field, value in data.items():
         setattr(jo, field, value)
+    # Update parsial: cek rentang gabungan nilai lama + baru.
+    if jo.salary_min is not None and jo.salary_max is not None and jo.salary_min > jo.salary_max:
+        db.rollback()
+        raise HTTPException(status_code=422, detail="Gaji min tidak boleh melebihi gaji max")
     db.commit()
     db.refresh(jo)
     return jo
