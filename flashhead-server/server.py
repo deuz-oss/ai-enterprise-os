@@ -53,6 +53,11 @@ WAV2VEC_DIR = os.environ.get("FLASHHEAD_WAV2VEC_DIR", "/models/wav2vec2-base-960
 MAX_SESSIONS = int(os.environ.get("FLASHHEAD_MAX_SESSIONS") or 1)
 USE_FACE_CROP = (os.environ.get("FLASHHEAD_FACE_CROP") or "0") == "1"
 JPEG_QUALITY = int(os.environ.get("FLASHHEAD_JPEG_QUALITY") or 85)
+# Pemanasan saat start (uji RTX 4090 2026-12-01): inferensi pertama memicu
+# torch.compile beberapa menit di server ber-CPU sedikit. Tanpa pemanasan,
+# sesi kandidat PERTAMA menanggungnya: chunk pertama tanpa balasan, heartbeat
+# WebSocket putus, avatar turun ke foto diam. Kosongkan untuk mematikan.
+WARMUP_IMAGE = os.environ.get("FLASHHEAD_WARMUP_IMAGE", "examples/girl.png")
 
 # Import berat SETELAH gerbang lisensi (model tidak dimuat bila ditolak).
 import cv2  # noqa: E402
@@ -89,6 +94,12 @@ class Engine:
         self.width, self.height = int(p["width"]), int(p["height"])
         self.free: list[int] = list(range(MAX_SESSIONS))
         self.gpu_lock = threading.Lock()
+        if WARMUP_IMAGE and Path(WARMUP_IMAGE).exists():
+            t0 = time.monotonic()
+            for slot in range(MAX_SESSIONS):
+                self.prepare(slot, WARMUP_IMAGE, 9999)
+                self.infer(slot, np.zeros(self.cached_samples, dtype=np.float32))
+            logger.info("Pemanasan selesai dalam %.1f dtk", time.monotonic() - t0)
         logger.info(
             "Siap: slice %d frame (%d sampel 16 kHz), %d slot",
             self.slice_frames,

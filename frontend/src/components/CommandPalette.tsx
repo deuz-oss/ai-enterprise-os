@@ -44,9 +44,13 @@ function useEntitySearch(query: string, enabled: boolean): EntityHit[] {
     }
     let alive = true;
     const timer = window.setTimeout(async () => {
-      const [clients, candidates, jos, pages] = await Promise.all([
+      // Karyawan, klien, dan lead dicari di server (`?q=`) -- dulu karyawan &
+      // lead sama sekali tidak ikut dicari (QA dogfood 2026-11-30 ISSUE-010).
+      // Role tanpa akses mendapat 403 -> diabaikan (catch -> []).
+      const qp = encodeURIComponent(q);
+      const [clients, candidates, jos, pages, employees, leads] = await Promise.all([
         api
-          .get<{ id: string; name: string }[]>("/clients")
+          .get<{ id: string; name: string }[]>(`/clients?q=${qp}`)
           .catch(() => []),
         api
           .get<{ id: string; full_name: string }[]>("/recruitment/candidates")
@@ -57,12 +61,30 @@ function useEntitySearch(query: string, enabled: boolean): EntityHit[] {
         api
           .get<{ id: string; title: string; icon: string }[]>("/pages")
           .catch(() => []),
+        api
+          .get<{ id: string; full_name: string; employee_no: string }[]>(`/employees?q=${qp}&limit=8`)
+          .catch(() => []),
+        api
+          .get<{ id: string; company_name: string }[]>(`/leads?q=${qp}&limit=8`)
+          .catch(() => []),
       ]);
       if (!alive) return;
       const out: EntityHit[] = [];
+      for (const e of Array.isArray(employees) ? employees : []) {
+        out.push({
+          id: `em-${e.id}`,
+          label: `${e.full_name} · ${e.employee_no}`,
+          emoji: "🪪",
+          group: "Karyawan",
+          to: `/employees/${e.id}`,
+        });
+      }
       for (const c of clients) {
         if (c.name?.toLowerCase().includes(q))
-          out.push({ id: `cl-${c.id}`, label: c.name, emoji: "🏢", group: "Klien", to: "/clients" });
+          out.push({ id: `cl-${c.id}`, label: c.name, emoji: "🏢", group: "Klien", to: `/clients/${c.id}` });
+      }
+      for (const l of Array.isArray(leads) ? leads : []) {
+        out.push({ id: `ld-${l.id}`, label: l.company_name, emoji: "🎯", group: "Lead", to: `/leads?lead=${l.id}` });
       }
       for (const c of candidates) {
         if (c.full_name?.toLowerCase().includes(q))
@@ -205,7 +227,7 @@ export default function CommandPalette({
               choose(results[active]);
             }
           }}
-          placeholder="Cari halaman, aplikasi, atau entitas (klien/kandidat/JO)..."
+          placeholder="Cari halaman, karyawan, klien, lead, kandidat, JO..."
           aria-label="Cari halaman, aplikasi, atau entitas"
           className="w-full px-4 py-3 text-sm focus:outline-none"
           style={{

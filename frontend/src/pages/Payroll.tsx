@@ -1223,8 +1223,8 @@ export default function Payroll() {
             value={runType}
             onChange={(e) => setRunType(e.target.value as "internal" | "proyek")}
             className="input w-auto"
-            title="Jenis payrol"
-            aria-label="Jenis payrol"
+            title="Jenis payroll"
+            aria-label="Jenis payroll"
           >
             <option value="internal">Internal</option>
             <option value="proyek">Proyek (per klien)</option>

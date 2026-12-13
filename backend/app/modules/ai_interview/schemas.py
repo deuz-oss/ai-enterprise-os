@@ -275,6 +275,23 @@ class AIInterviewResponseOut(BaseModel):
     # diisi service -- None bila template tanpa job order / belum di pipeline.
     placement_id: UUID | None = None
     placement_status: PlacementStatus | None = None
+    # Token tautan interview kandidat, supaya petugas bisa menyalin tautan
+    # bila email tidak terkirim (SMTP belum diatur -- uji 2026-11-30: tanpa
+    # ini tautan sama sekali tidak bisa diperoleh dari UI). Hanya selama
+    # undangan masih bisa dipakai; sesudahnya selalu None.
+    invite_token: str | None = None
+
+    @model_validator(mode="after")
+    def _hide_used_invite_token(self) -> "AIInterviewResponseOut":
+        usable = (
+            self.status
+            in (AIInterviewResponseStatus.invited, AIInterviewResponseStatus.in_progress)
+            and self.consent_withdrawn_at is None
+            and self.data_purged_at is None
+        )
+        if not usable:
+            self.invite_token = None
+        return self
 
 
 # Fase 5: tahap pipeline yang boleh dipilih reviewer dari halaman review AI

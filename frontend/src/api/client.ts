@@ -42,9 +42,13 @@ export function formatErrorDetail(detail: unknown, fallback: string): string {
       .map((item) => {
         if (typeof item === "string") return item;
         if (!item || typeof item !== "object") return "";
-        const { loc, msg } = item as { loc?: unknown; msg?: unknown };
+        const { loc, msg, type } = item as { loc?: unknown; msg?: unknown; type?: unknown };
         const field = Array.isArray(loc) ? loc.slice(1).join(".") : "";
-        const message = typeof msg === "string" ? msg : "";
+        const message = typeof msg === "string" ? msg.replace(/^(Value|Assertion) error,\s*/, "") : "";
+        // Validator buatan backend (`raise ValueError("...")`) sudah berupa
+        // kalimat siap tampil berbahasa Indonesia -- jangan diberi prefix
+        // nama field teknis ("end_date: Value error, ...").
+        if (type === "value_error" || type === "assertion_error") return message || field;
         return field && message ? `${field}: ${message}` : message || field;
       })
       .filter(Boolean);

@@ -1,7 +1,7 @@
 import { useMe } from "../api/auth";
 import { Suspense, useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, NavLink, Navigate, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { NavLink, Navigate, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { Toaster } from "sonner";
 import {
   Ban,
@@ -50,6 +50,7 @@ import { ConfirmDialogHost } from "./ui/ConfirmDialog";
 import { PageFallback } from "./ui/PageFallback";
 import { ForbiddenPage } from "./ui/states";
 import { canOpenPath, guardedAreaOf } from "../lib/navAccess";
+import { notificationLink } from "../lib/notificationLink";
 import { shortcutLabel } from "../lib/platform";
 
 interface NavItem {
@@ -306,7 +307,14 @@ export default function Layout() {
     // membatasi per-role, hasilnya nyangkut di cache react-query dan
     // widget tetap tampil ke karyawan walau enabled berubah false
     // belakangan). Menunggu me.data ada dulu menutup celah itu.
-    enabled: Boolean(me.data && me.data.role !== "platform_admin" && me.data.role !== "karyawan"),
+    // Widget saldo + "Top Up" hanya untuk role yang boleh membuka Billing;
+    // dulu HR melihatnya lalu mendarat di "Tidak ada akses".
+    enabled: Boolean(
+      me.data &&
+        me.data.role !== "platform_admin" &&
+        me.data.role !== "karyawan" &&
+        canOpenPath("/billing", me.data.allowed_areas)
+    ),
     refetchInterval: 30_000,
     retry: false,
   });
@@ -549,7 +557,7 @@ export default function Layout() {
           style={{ border: "1px solid var(--border)", backgroundColor: "var(--bg)", color: "var(--text-muted)" }}
         >
           <Search className="h-4 w-4 shrink-0" />
-          <span className="min-w-0 flex-1 truncate">Cari halaman, kandidat, invoice...</span>
+          <span className="min-w-0 flex-1 truncate">Cari halaman, karyawan, klien...</span>
           <span
             className="shrink-0 rounded px-1.5 py-0.5 text-[10px]"
             style={{ border: "1px solid var(--border)", backgroundColor: "var(--bg-elevated)" }}
@@ -567,7 +575,7 @@ export default function Layout() {
           >
             <Search className="h-[18px] w-[18px]" />
           </button>
-          {balance.data && (() => {
+          {balance.data && canOpenPath("/billing", me.data?.allowed_areas) && (() => {
             const totalRemaining = balance.data.cycle_remaining + balance.data.credit_balance;
             // Persentase cuma bermakna relatif ke jatah bulanan langganan --
             // kalau tenant belum punya cycle aktif (cycle_included 0), jangan
@@ -621,7 +629,7 @@ export default function Layout() {
             </button>
             {inboxOpen && (
               <div className="absolute right-0 top-full z-30 mt-2 w-80">
-                <InboxPanel onDone={() => void unread.refetch()} />
+                <InboxPanel onDone={() => void unread.refetch()} onClose={() => setInboxOpen(false)} />
               </div>
             )}
           </div>
@@ -912,8 +920,10 @@ function PageTreeSection({
 }
 
 /// Panel Kotak Masuk: 5 notifikasi terakhir + tandai dibaca.
-function InboxPanel({ onDone }: { onDone: () => void }) {
+function InboxPanel({ onDone, onClose }: { onDone: () => void; onClose: () => void }) {
   const qc = useQueryClient();
+  const navigate = useNavigate();
+  const me = useMe({ enabled: Boolean(getToken()), retry: false });
   const items = useQuery({
     queryKey: ["notif-list"],
     queryFn: () =>
@@ -921,16 +931,34 @@ function InboxPanel({ onDone }: { onDone: () => void }) {
         { id: string; title: string; body: string | null; read_at: string | null; entity_type: string | null }[]
       >("/me/notifications?unread_only=true"),
   });
+  const invalidateNotifs = () => {
+    void qc.invalidateQueries({ queryKey: ["notif-list"] });
+    void qc.invalidateQueries({ queryKey: ["notif-unread"] });
+  };
   const readAll = useMutation({
     // Latar belakang (tanda sudah-dibaca): gagal tidak perlu toast.
     meta: { errorHandled: true },
     mutationFn: () => api.post("/me/notifications/read-all", {}),
     onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ["notif-list"] });
-      void qc.invalidateQueries({ queryKey: ["notif-unread"] });
+      invalidateNotifs();
       onDone();
     },
   });
+  const readOne = useMutation({
+    meta: { errorHandled: true },
+    mutationFn: (id: string) => api.post(`/me/notifications/${id}/read`, {}),
+    onSettled: invalidateNotifs,
+  });
+
+  function openNotification(n: { id: string; entity_type: string | null }) {
+    readOne.mutate(n.id);
+    const to = notificationLink(n.entity_type, me.data?.role);
+    onDone();
+    if (to) {
+      onClose();
+      navigate(to);
+    }
+  }
 
   return (
     <div className="card shadow-lg">
@@ -945,23 +973,25 @@ function InboxPanel({ onDone }: { onDone: () => void }) {
         </button>
       </div>
       {(items.data ?? []).slice(0, 5).map((n) => (
-        <div key={n.id} className="border-t py-1.5 text-xs first:border-t-0" style={{ borderColor: "var(--border)" }}>
-          {/* Digest kepatuhan mingguan (AI #4) -> kartu Kepatuhan di Karyawan. */}
-          {n.entity_type?.startsWith("compliance_digest:") ? (
-            <Link to="/employees#kepatuhan" onClick={onDone} className="font-medium hover:underline" style={{ color: "var(--accent)" }}>
-              {n.title}
-            </Link>
-          ) : (
-            <p className="font-medium" style={{ color: "var(--text)" }}>
-              {n.title}
-            </p>
-          )}
+        <button
+          key={n.id}
+          type="button"
+          onClick={() => openNotification(n)}
+          className="block w-full cursor-pointer border-t py-1.5 text-left text-xs first:border-t-0 hover:bg-[var(--hover)]"
+          style={{ borderColor: "var(--border)" }}
+        >
+          <span
+            className="block font-medium"
+            style={{ color: notificationLink(n.entity_type, me.data?.role) ? "var(--accent)" : "var(--text)" }}
+          >
+            {n.title}
+          </span>
           {n.body && (
-            <p className="truncate" style={{ color: "var(--text-muted)" }}>
+            <span className="block truncate" style={{ color: "var(--text-muted)" }}>
               {n.body}
-            </p>
+            </span>
           )}
-        </div>
+        </button>
       ))}
       {(items.data?.length ?? 0) === 0 && (
         <p className="flex items-center gap-1.5 text-xs" style={{ color: "var(--text-muted)" }}>

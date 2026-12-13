@@ -43,6 +43,7 @@ import {
 } from "../components/ui";
 import { CalloutBlock, PageHeader, PropertiesPanel, PropertyRow, initials } from "../components/workspace";
 import type { JobOrder } from "./JobOrders";
+import { TemplateManager } from "../components/TemplateManager";
 import { useTabParam } from "../lib/tabParam";
 
 /** Detail Job Order (Fase 21 item 3) — rumah baru untuk unifikasi "satu
@@ -528,9 +529,18 @@ export default function JobOrderDetail() {
         </div>
         {docTemplates?.length === 0 && (
           <p className="mt-2 text-xs" style={{ color: "var(--text-muted)" }}>
-            Belum ada template Job Order aktif. Buat template dulu lewat API
-            /recruitment/job-order-templates.
+            Belum ada template Job Order aktif. Buat lewat "Kelola template" di bawah.
           </p>
+        )}
+        {docTemplates?.length === 0 && (
+          <div className="mt-3">
+            <TemplateManager
+              endpoint="/recruitment/job-order-templates"
+              queryKey="job-order-templates"
+              noun="job order"
+              withFields={false}
+            />
+          </div>
         )}
         {generateDocument.error && (
           <p className="mt-2 text-xs text-red-600 dark:text-red-400">

@@ -1,4 +1,5 @@
 import json
+import re
 from datetime import date, datetime, time
 from uuid import UUID
 
@@ -16,8 +17,66 @@ from app.modules.hrd.models import (
     WarningLetterType,
 )
 
+_SEPARATORS = re.compile(r"[\s.\-()/]")
 
-class EmployeeCreate(BaseModel):
+
+def _blank_to_none(v: object) -> object:
+    if isinstance(v, str) and not v.strip():
+        return None
+    return v
+
+
+def validate_ktp(v: str | None) -> str | None:
+    """NIK/KTP = tepat 16 digit; spasi/titik/strip pemisah boleh."""
+    v = _blank_to_none(v)  # type: ignore[assignment]
+    if v is None:
+        return None
+    if not re.fullmatch(r"\d{16}", _SEPARATORS.sub("", v)):
+        raise ValueError("No. KTP harus 16 digit angka")
+    return v.strip()
+
+
+def validate_npwp(v: str | None) -> str | None:
+    """NPWP = 15 digit (format lama) atau 16 digit (NIK/format baru)."""
+    v = _blank_to_none(v)  # type: ignore[assignment]
+    if v is None:
+        return None
+    if not re.fullmatch(r"\d{15,16}", _SEPARATORS.sub("", v)):
+        raise ValueError("No. NPWP harus 15 atau 16 digit angka")
+    return v.strip()
+
+
+def validate_phone(v: str | None) -> str | None:
+    """Nomor telepon: angka (boleh diawali +, spasi/strip pemisah), 8-15 digit."""
+    v = _blank_to_none(v)  # type: ignore[assignment]
+    if v is None:
+        return None
+    digits = _SEPARATORS.sub("", v)
+    if not re.fullmatch(r"\+?\d{8,15}", digits):
+        raise ValueError("No. telepon harus berupa angka 8-15 digit")
+    return v.strip()
+
+
+class _IdentityFields(BaseModel):
+    """Validasi bersama KTP/NPWP/telepon untuk create/update/onboarding."""
+
+    @field_validator("ktp_no", mode="before", check_fields=False)
+    @classmethod
+    def _check_ktp(cls, v: object) -> object:
+        return validate_ktp(v) if isinstance(v, str) else v
+
+    @field_validator("npwp_no", mode="before", check_fields=False)
+    @classmethod
+    def _check_npwp(cls, v: object) -> object:
+        return validate_npwp(v) if isinstance(v, str) else v
+
+    @field_validator("phone", mode="before", check_fields=False)
+    @classmethod
+    def _check_phone(cls, v: object) -> object:
+        return validate_phone(v) if isinstance(v, str) else v
+
+
+class EmployeeCreate(_IdentityFields):
     full_name: str
     employee_no: str | None = None
     placement_id: UUID | None = None
@@ -52,7 +111,7 @@ class EmployeeCreate(BaseModel):
     residential_address: dict = {}
 
 
-class EmployeeUpdate(BaseModel):
+class EmployeeUpdate(_IdentityFields):
     full_name: str | None = None
     employee_no: str | None = None
     ktp_no: str | None = None
@@ -246,7 +305,7 @@ class InsuranceOut(BaseModel):
     created_at: datetime
 
 
-class OnboardCreate(BaseModel):
+class OnboardCreate(_IdentityFields):
     """Data minimum saat mengangkat kandidat yang sudah diterima klien."""
 
     placement_id: UUID
@@ -261,7 +320,7 @@ class OnboardingInviteCreate(BaseModel):
     document_types: list[HrDocumentType] | None = None
 
 
-class OnboardingSubmitIn(BaseModel):
+class OnboardingSubmitIn(_IdentityFields):
     """Subset field Employee yang boleh diisi kandidat sendiri lewat link
     self-service -- SENGAJA TIDAK termasuk employee_no/base_salary/grade/
     level/employment_type/join_date (ranah HR/perusahaan, bukan data

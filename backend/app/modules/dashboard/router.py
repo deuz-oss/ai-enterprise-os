@@ -29,8 +29,57 @@ def _forbid_karyawan(user=Depends(get_current_user)):
     return user
 
 
-@router.get("", dependencies=[Depends(_forbid_karyawan)])
-def overview(db: Session = Depends(get_db)):
+def _redact_for_role(payload: dict, role: str) -> dict:
+    """Kosongkan bagian agregat yang modulnya tidak boleh dibuka role ini.
+
+    Dulu HR (tanpa akses CRM/Finance) tetap menerima nilai pipeline, revenue,
+    dan piutang lewat Overview. Bentuk respons dipertahankan (angka 0 / list
+    kosong) supaya klien lama tidak patah; frontend menyembunyikan kartunya
+    berdasar `allowed_areas` dari `/auth/me`.
+    """
+    from app.core.permissions import allowed_areas
+
+    areas = set(allowed_areas(role))
+    if "leads" not in areas:
+        leads = payload["leads"]
+        leads.update(total=0, won=0, lost=0, pipeline_value_idr=0.0)
+        leads["by_stage"] = {}
+        leads["funnel"] = [{**row, "count": 0} for row in leads["funnel"]]
+    if "clients" not in areas and "leads" not in areas:
+        payload["clients"] = 0
+        payload["documents"] = 0
+    if "finance" not in areas:
+        payload["finance"] = {
+            "revenue_mtd": 0,
+            "outstanding": 0,
+            "overdue": 0,
+            "invoices_total": 0,
+            "faktur_belum": 0,
+            "revenue_by_month": [],
+        }
+    if "accounting" not in areas:
+        payload["accounting"] = {"period_closed": 0, "memorial_unposted": 0}
+    if "finance" not in areas and "accounting" not in areas:
+        payload["operations"]["profit_by_client"] = []
+    if "job-orders" not in areas:
+        payload["job_orders"] = {"open": 0, "filled": 0}
+        payload["candidates"] = {"total": 0, "by_status": {}}
+        payload["recruitment_talent"] = {
+            "job_orders_by_stage": {
+                k: 0 for k in payload["recruitment_talent"]["job_orders_by_stage"]
+            },
+            "interviews_this_week": 0,
+        }
+        payload["operations"]["active_placements_by_client"] = []
+    if "payroll" not in areas:
+        payload["payroll"] = {k: 0 for k in payload["payroll"]}
+    if "employees" not in areas:
+        payload["people"] = {k: 0 for k in payload["people"]}
+    return payload
+
+
+@router.get("")
+def overview(db: Session = Depends(get_db), user=Depends(_forbid_karyawan)):
     """Dashboard Umum PRD v2.0 — 8 widget cross-bundle + AI insight stub.
 
     Internal mode: semua data agregat tanpa filter bundle.
@@ -342,7 +391,7 @@ def overview(db: Session = Depends(get_db)):
     except Exception:
         db.rollback()
 
-    return {
+    payload = {
         "leads": {
             "total": sum(leads.values()),
             "won": leads.get(LeadStage.won.value, 0),
@@ -390,6 +439,7 @@ def overview(db: Session = Depends(get_db)):
             ),
         },
     }
+    return _redact_for_role(payload, getattr(user.role, "value", user.role))
 
 
 @router.get("/anomalies", dependencies=[Depends(_forbid_karyawan)])

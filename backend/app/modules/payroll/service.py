@@ -150,7 +150,7 @@ def create_run(db: Session, payload: RunCreate) -> PayrollRun:
         )
     ).scalar_one_or_none()
     if duplicate is not None:
-        label = f"payrol {payload.run_type.value}"
+        label = f"payroll {payload.run_type.value}"
         if payload.client_id:
             from app.modules.clients.models import Client
 
@@ -200,7 +200,7 @@ def generate_slips(db: Session, run_id: str, payload: GenerateSlipsRequest) -> l
         raise HTTPException(
             status_code=409,
             detail=(
-                "Slip hanya bisa dibuat saat status draft (atau ditolak klien untuk payrol proyek)"
+                "Slip hanya bisa dibuat saat status draft (atau ditolak klien untuk payroll proyek)"
             ),
         )
 
@@ -1418,7 +1418,7 @@ def finalize_run(db: Session, run_id: str) -> PayrollRun:
             source_ref_type="payroll_run",
             source_ref_id=run.id,
             entry_date=date.today(),
-            description=f"Payrol {run.run_type.value} {run.month}/{run.year}",
+            description=f"Payroll {run.run_type.value} {run.month}/{run.year}",
             lines=lines,
             client_dim_id=run.client_id,
         )
@@ -1443,8 +1443,8 @@ def submit_to_client(db: Session, run_id: str, days: int = 14) -> tuple[PayrollR
         raise HTTPException(
             status_code=422,
             detail=(
-                "Hanya payrol proyek yang dikirim ke klien; "
-                "payrol internal langsung diproses Finance"
+                "Hanya payroll proyek yang dikirim ke klien; "
+                "payroll internal langsung diproses Finance"
             ),
         )
     if not 1 <= days <= 90:
@@ -1485,7 +1485,7 @@ def submit_to_client(db: Session, run_id: str, days: int = 14) -> tuple[PayrollR
         from app.modules.chat.service import post_payroll_status_message
 
         post_payroll_status_message(
-            db, run, f"Payrol {run.month}/{run.year} dikirim menunggu persetujuan klien"
+            db, run, f"Payroll {run.month}/{run.year} dikirim menunggu persetujuan klien"
         )
     except Exception:
         pass
@@ -1524,7 +1524,7 @@ def client_view(db: Session, raw_token: str) -> dict:
     token = _find_token(db, raw_token)
     run = db.get(PayrollRun, token.run_id)
     if run is None:
-        raise HTTPException(status_code=404, detail="Payrol tidak ditemukan")
+        raise HTTPException(status_code=404, detail="Payroll tidak ditemukan")
     lines = [
         {
             "employee_name": s.employee.full_name,
@@ -1566,7 +1566,7 @@ def decide_by_token(
     token = _find_token(db, raw_token)
     run = db.get(PayrollRun, token.run_id)
     if run is None:
-        raise HTTPException(status_code=404, detail="Payrol tidak ditemukan")
+        raise HTTPException(status_code=404, detail="Payroll tidak ditemukan")
 
     prev_tenant = get_tenant()
     set_tenant(run.tenant_id)
@@ -1592,14 +1592,16 @@ def decide_by_token(
         keputusan = "disetujui" if approved else "ditolak"
         notify_hr_users(
             db,
-            title=f"Payrol proyek {run.month}/{run.year}: {keputusan} klien",
+            title=f"Payroll proyek {run.month}/{run.year}: {keputusan} klien",
             body=(f"Keputusan oleh {name}" + (f" — {note}" if note else "")),
             entity_id=run.id,
+            entity_type="payroll_run",
+            category="payroll",
         )
         try:
             from app.modules.chat.service import post_payroll_status_message
 
-            post_payroll_status_message(db, run, f"Payrol {keputusan} klien: {name}")
+            post_payroll_status_message(db, run, f"Payroll {keputusan} klien: {name}")
         except Exception:
             pass
 

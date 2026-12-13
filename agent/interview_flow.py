@@ -249,6 +249,38 @@ class InterviewFlow:
         )
 
 
+# Ucapan kandidat sependek ini yang MEMOTONG ucapan pewawancara dianggap
+# sela/persetujuan ("iya, siap"), bukan jawaban. Uji E2E 2026-11-30: kandidat
+# berkata "Halo? Iya, saya siap" saat pertanyaan 1 sedang dibacakan; giliran
+# itu terhitung jawaban, alur maju ke pertanyaan 2 sementara LLM mengulang
+# pertanyaan 1 -- pertanyaan 2 tidak pernah diajukan.
+INTERJECTION_MAX_WORDS = 8
+
+
+def count_answer_turns(items: list[tuple[str, str, bool, str]], disowned: set[str]) -> int:
+    """Jumlah giliran kandidat yang dihitung sebagai jawaban.
+
+    `items` = (role, teks, interrupted, id) per item riwayat sesi. Tidak
+    dihitung: giliran yang ditandai "Bukan saya", dan giliran pendek
+    (<= INTERJECTION_MAX_WORDS kata) yang langsung menyusul ucapan
+    pewawancara yang terpotong -- kandidat menyela sebelum pertanyaan
+    selesai dibacakan, jadi pertanyaannya belum benar-benar diajukan."""
+    count = 0
+    prev_assistant_interrupted = False
+    for role, text, interrupted, item_id in items:
+        if role == "assistant" and text:
+            prev_assistant_interrupted = interrupted
+            continue
+        if role != "user" or not text or item_id in disowned:
+            continue
+        if prev_assistant_interrupted and len(text.split()) <= INTERJECTION_MAX_WORDS:
+            prev_assistant_interrupted = False
+            continue
+        prev_assistant_interrupted = False
+        count += 1
+    return count
+
+
 def last_candidate_turn(items: list[tuple[str, str, str]]) -> list[str]:
     """ID item riwayat giliran kandidat TERAKHIR -- yang ditampilkan di
     halaman sebagai "yang kami dengar" saat tombol "Bukan saya" ditekan.
@@ -318,6 +350,16 @@ def build_instructions(context: dict) -> str:
         "Jangan menilai jawaban secara lisan (jangan memuji berlebihan, jangan memberi "
         "skor); tanggapan netral singkat seperti 'baik, terima kasih' boleh. Jangan "
         "mengarang informasi tentang posisi/perusahaan di luar yang diberikan.",
+        "",
+        "GAYA BICARA (ini percakapan LISAN lewat suara, bukan teks): kalimat pendek, "
+        "paling banyak sekitar 20 kata per kalimat, satu gagasan per kalimat. Pakai bahasa "
+        "Indonesia lisan yang sopan dan luwes seperti pewawancara HR sungguhan, bukan bahasa "
+        "tulisan atau surat resmi. Jangan membacakan nomor seperti 'Pertanyaan pertama:' -- "
+        "pakai transisi wajar, misalnya 'Oke, sekarang saya ingin tahu...'. Variasikan "
+        "tanggapan singkat (baik, oke, terima kasih, saya mengerti) dan jangan mengulang "
+        "nama kandidat di setiap giliran. Tanpa daftar, tanda kurung, singkatan aneh, atau "
+        "format apa pun. Kalau kandidat menyela atau hanya berkata 'iya'/'siap' sebelum "
+        "pertanyaan selesai, ulangi pertanyaannya dengan singkat.",
         "",
         "PEDOMAN PERCAKAPAN. Kalimat jawaban di pedoman diucapkan hampir persis -- jangan "
         "menambah janji atau informasi lain -- lalu kembali ke interview.",

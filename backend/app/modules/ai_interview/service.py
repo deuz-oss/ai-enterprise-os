@@ -15,6 +15,7 @@ import hmac
 import io
 import json
 import logging
+import re
 import secrets
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -880,7 +881,10 @@ def invite_candidates(
                 f"Silakan buka link berikut untuk mulai:\n{link}\n\n"
                 f"Link ini berlaku sampai {expires_label}.",
             )
-            email_sent = True
+            # send_raw_email senyap (no-op) bila SMTP tidak diatur -- dulu
+            # tetap dilaporkan terkirim (uji 2026-11-30), petugas mengira
+            # kandidat sudah menerima tautan.
+            email_sent = settings.email_enabled
 
         invited.append(
             AIInterviewInviteResultItem(
@@ -1300,6 +1304,28 @@ def _verify_quote(quote: str, haystack_norm: str) -> bool:
     return all(f" {p} " in f" {haystack_norm} " for p in parts)
 
 
+def _norm_quote(q: str) -> str:
+    return " ".join(re.sub(r"[^\w\s]", " ", q.lower()).split())
+
+
+def _add_unique_quote(evidence: list[str], quote: str) -> None:
+    """Gabung kutipan antar-run penilaian tanpa dobel: kutipan yang sama atau
+    potongan dari kutipan lain (beda tanda baca/huruf besar) cukup satu, dan
+    yang lebih panjang dipertahankan. Uji 2026-11-30: "Saya sudah 3 tahun
+    bekerja sebagai operator di lini produksi" tampil dua kali di laporan."""
+    new = _norm_quote(quote)
+    if not new:
+        return
+    for i, existing in enumerate(evidence):
+        old = _norm_quote(existing)
+        if new in old:
+            return
+        if old in new:
+            evidence[i] = quote
+            return
+    evidence.append(quote)
+
+
 def build_rubric_breakdown(
     result: dict, criteria: list[dict], candidate_text: str
 ) -> tuple[list[dict], int | None]:
@@ -1420,8 +1446,7 @@ def merge_scoring_runs(
         evidence: list[str] = []
         for it in items:
             for q in it["evidence"]:
-                if q not in evidence:
-                    evidence.append(q)
+                _add_unique_quote(evidence, q)
         supported = bool(present)
         score = round(sum(present) / len(present)) if present else base["score"]
         spread = (max(present) - min(present)) if len(present) > 1 else 0

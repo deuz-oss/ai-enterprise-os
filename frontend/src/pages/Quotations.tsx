@@ -18,6 +18,7 @@ import {
   TruncatedNotice,
 } from "../components/ui";
 import { PageHeader } from "../components/workspace";
+import { TemplateManager, type TemplateFieldDraft } from "../components/TemplateManager";
 import type { Lead } from "./Leads";
 
 /** Quotation generator (PRD Fase 20 item 2) — draft dibuat dari template
@@ -26,6 +27,18 @@ import type { Lead } from "./Leads";
  * TIDAK pakai modal (belum ada primitive-nya di codebase) — form inline
  * expand, sama seperti JobOrders.tsx/Leads.tsx.
  */
+
+/** Contoh template quotation outsourcing: field harga sudah berperan
+ * (headcount/gaji/tunjangan/fee) agar cek margin langsung jalan. */
+const QUOTATION_STARTER: TemplateFieldDraft[] = [
+  { label: "Posisi", type: "text" },
+  { label: "Jumlah tenaga kerja", type: "number", role: "headcount" },
+  { label: "Gaji pokok (Rp)", type: "number", role: "base_salary" },
+  { label: "Tunjangan (Rp)", type: "number", role: "allowance" },
+  { label: "Management fee (%)", type: "number", role: "management_fee_pct" },
+  { label: "Berlaku sampai", type: "date" },
+  { label: "Catatan", type: "textarea" },
+];
 
 interface TemplateField {
   key: string;
@@ -350,6 +363,16 @@ export default function Quotations() {
         </Button>
       </div>
 
+      {(showForm || templates?.length === 0) && (
+        <TemplateManager
+          endpoint="/quotation-templates"
+          queryKey="quotation-templates"
+          noun="quotation"
+          withPricingRoles
+          starter={QUOTATION_STARTER}
+        />
+      )}
+
       {showForm && (
         <Card>
           <form
@@ -413,8 +436,8 @@ export default function Quotations() {
             {selectedTemplate && <LivePricingCheck templateId={selectedTemplate.id} leadId={leadId} values={draftValues} />}
             {templates?.length === 0 && (
               <p className="text-xs" style={{ color: "var(--text-muted)" }}>
-                Belum ada template quotation aktif. Buat template dulu lewat API
-                /quotation-templates.
+                Belum ada template quotation aktif. Buat dulu lewat kartu "Template quotation" di
+                atas (tombol "Kelola template").
               </p>
             )}
             <Button

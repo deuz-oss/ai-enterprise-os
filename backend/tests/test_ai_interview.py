@@ -132,8 +132,9 @@ def test_candidate_session_flow_submit_leaves_submitted_when_ai_unconfigured(cli
     assert invite.status_code == 200, invite.text
     invite_body = invite.json()
     assert len(invite_body["invited"]) == 1
-    # SMTP no-op tapi tetap dianggap "terkirim" (fire-and-forget, tidak melempar).
-    assert invite_body["invited"][0]["email_sent"] is True
+    # SMTP tidak diatur di tes -> email tidak terkirim dan dilaporkan jujur
+    # (dulu True; UI memakai ini untuk menyuruh petugas menyalin tautan).
+    assert invite_body["invited"][0]["email_sent"] is False
     token = invite_body["invited"][0]["invite_token"]
     response_id = invite_body["invited"][0]["response_id"]
 

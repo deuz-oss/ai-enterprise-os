@@ -47,6 +47,7 @@ from interview_flow import (
     InterviewFlow,
     TurnClock,
     build_instructions,
+    count_answer_turns,
     format_transcript,
     last_candidate_turn,
 )
@@ -131,8 +132,20 @@ LLM_API_KEY = os.environ.get("AI_API_KEY") or "not-needed"
 # bertanya susulan tanpa izin tool (4/6 bersih); gpt-4.1-mini 6/6 bersih.
 LLM_MODEL = os.environ.get("AI_AGENT_MODEL") or os.environ.get("AI_MODEL") or "gpt-4o-mini"
 TTS_MODEL = os.environ.get("AI_TTS_MODEL", "gpt-4o-mini-tts")
-TTS_VOICE = os.environ.get("AI_TTS_VOICE", "ash")
-TTS_INSTRUCTIONS = "Speak natural, professional Bahasa Indonesia with a warm interviewer tone."
+# Suara bawaan perempuan (persona bawaan "Sari"); dulu "ash" (laki-laki)
+# sehingga tidak cocok dengan nama pewawancara. Uji 2026-11-30: kandidat menilai
+# suara "seperti robot" -- instruksi diperjelas (aksen Indonesia asli, tempo,
+# jeda, intonasi bertanya). Bisa diganti lewat AI_TTS_VOICE / AI_TTS_INSTRUCTIONS.
+TTS_VOICE = os.environ.get("AI_TTS_VOICE", "coral")
+TTS_INSTRUCTIONS = os.environ.get("AI_TTS_INSTRUCTIONS") or (
+    "Voice: a friendly native Indonesian HR interviewer from Jakarta, speaking Bahasa "
+    "Indonesia with a natural Indonesian accent (not an English or Malay accent). "
+    "Tone: warm, calm, encouraging, conversational -- like a real phone interview, not "
+    "reading a script. Pacing: relaxed and unhurried, with short natural pauses between "
+    "sentences and after commas. Intonation: rise gently at the end of questions; avoid "
+    "a flat, monotone, or robotic delivery. Pronounce Indonesian words, names, and "
+    "numbers the way Indonesians say them."
+)
 # Avatar video PoC (avatar.py): AVATAR_PROVIDER=none (default, voice-only) |
 # self (avatar-worker/). Gagal apa pun -> voice-only, lihat avatar_fallback.py.
 AVATAR = AvatarSettings.from_env(os.environ)
@@ -183,14 +196,20 @@ class InterviewAgent(Agent):
         self.turn_question: dict[str, int] = {}
 
     def _user_turns(self) -> int:
-        """Jumlah giliran bicara kandidat (penjagaan "sudah dijawab"). Giliran
-        yang ditandai "Bukan saya" tidak dihitung sebagai jawaban."""
-        return sum(
-            1
-            for item in self.session.history.items
-            if getattr(item, "role", None) == "user"
-            and getattr(item, "text_content", None)
-            and getattr(item, "id", "") not in self.disowned
+        """Jumlah giliran kandidat yang dihitung sebagai jawaban (penjagaan
+        "sudah dijawab"). Tidak dihitung: giliran "Bukan saya", dan sela
+        pendek yang memotong ucapan pewawancara (lihat count_answer_turns)."""
+        return count_answer_turns(
+            [
+                (
+                    getattr(item, "role", None) or "",
+                    getattr(item, "text_content", None) or "",
+                    bool(getattr(item, "interrupted", False)),
+                    getattr(item, "id", ""),
+                )
+                for item in self.session.history.items
+            ],
+            self.disowned,
         )
 
     def role_of(self, item) -> str:

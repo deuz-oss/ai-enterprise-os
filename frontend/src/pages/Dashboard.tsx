@@ -396,6 +396,15 @@ function RevenueTrendChart({ data }: { data: { month: string; revenue: number }[
 /// ranking utk margin). Data 100% tetap dari /overview + /chat/digest +
 /// /finance/invoices yang sudah ada -- tidak ada angka yang dikarang.
 export default function Dashboard() {
+  // Query key "me" sama dengan Layout.tsx -- react-query dedupe otomatis.
+  const { data: me } = useMe();
+  // Kartu hanya untuk area yang boleh dibuka role ini: dulu HR melihat nilai
+  // pipeline, revenue, dan piutang padahal modul CRM/Finance-nya 403.
+  const can = (area: string) => Boolean(me) && canOpenPath(`/${area}`, me?.allowed_areas);
+  const canCrm = can("leads");
+  const canFinance = can("finance");
+  const canJobs = can("job-orders");
+  const canPeople = can("employees");
   const overviewQuery = useQuery({
     queryKey: ["overview"],
     queryFn: () => api.get<Overview>("/overview"),
@@ -411,6 +420,7 @@ export default function Dashboard() {
   const invoicesQuery = useQuery({
     queryKey: ["invoices"],
     queryFn: () => api.get<InvoiceRow[]>("/finance/invoices"),
+    enabled: canFinance,
   });
   const invoices = invoicesQuery.data;
   // Endpoint yang sama persis dgn yang sudah dipakai Finance.tsx -- sinyal
@@ -421,10 +431,8 @@ export default function Dashboard() {
   const { data: agingRows } = useQuery({
     queryKey: ["invoices-aging"],
     queryFn: () => api.get<AgingRow[]>("/finance/invoices/aging"),
+    enabled: canFinance,
   });
-  // Query key "me" sama dengan Layout.tsx -- react-query dedupe otomatis,
-  // tidak ada request tambahan, cuma baca cache yang sama untuk sapaan nama.
-  const { data: me } = useMe();
 
   // Dulu `isLoading || !data` -> kalau /overview gagal, "Memuat..." selamanya.
   if (!data) {
@@ -514,7 +522,13 @@ export default function Dashboard() {
       <HeaderCanvas
         name={firstName}
         headline="Berikut ringkasan operasional lintas modul hari ini."
-        subtext={`${data.clients} klien aktif · ${data.job_orders.open} job order terbuka · ${data.people.active_employees} karyawan aktif`}
+        subtext={[
+          canCrm && `${data.clients} klien aktif`,
+          canJobs && `${data.job_orders.open} job order terbuka`,
+          canPeople && `${data.people.active_employees} karyawan aktif`,
+        ]
+          .filter(Boolean)
+          .join(" · ")}
       />
 
       {/* Palet dipatok persis (bukan var(--...)), sama seperti PreflightAlert
@@ -589,7 +603,10 @@ export default function Dashboard() {
           vs periode lalu) di mana pun -- /overview backend belum
           menyediakan angka perbandingan periode sungguhan, dan §0 melarang
           mengarang delta cuma supaya kartu "terlihat lengkap". */}
+      {(canPeople || canFinance || canJobs) && (
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        {(canPeople || canFinance) && (
+        <>
         {/* Hero diberi elevasi nyata (bukan cuma `.card` flat yang sama
             dengan semua kartu lain) -- garis aksen di atas, latar gradasi
             tint aksen (pakai token --accent-tint yang sudah theme-aware,
@@ -600,7 +617,7 @@ export default function Dashboard() {
             Feedback user 2026-09-15 setelah draft pertama: struktur oke
             tapi eksekusi visualnya masih terasa "SaaS admin generik". */}
         <div
-          className="relative overflow-hidden rounded-xl p-6 lg:col-span-2"
+          className={`relative overflow-hidden rounded-xl p-6 ${canJobs || canFinance ? "lg:col-span-2" : "lg:col-span-3"}`}
           style={{
             border: "1px solid var(--border)",
             background: "linear-gradient(165deg, var(--bg-elevated) 0%, var(--accent-tint) 260%)",
@@ -611,7 +628,8 @@ export default function Dashboard() {
             className="absolute inset-x-0 top-0 h-[3px]"
             style={{ background: "linear-gradient(90deg, var(--accent) 0%, var(--accent-tint) 100%)" }}
           />
-          <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
+          <div className={`grid grid-cols-1 gap-6 ${canPeople && canFinance ? "sm:grid-cols-2" : ""}`}>
+            {canPeople && (
             <div>
               <div className="flex items-center gap-2.5">
                 <span
@@ -640,7 +658,12 @@ export default function Dashboard() {
                 />
               </div>
             </div>
-            <div className="border-t pt-6 sm:border-l sm:border-t-0 sm:pl-6 sm:pt-0" style={{ borderColor: "var(--border)" }}>
+            )}
+            {canFinance && (
+            <div
+              className={canPeople ? "border-t pt-6 sm:border-l sm:border-t-0 sm:pl-6 sm:pt-0" : ""}
+              style={{ borderColor: "var(--border)" }}
+            >
               <div className="flex items-center gap-2.5">
                 <span
                   className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full p-yellow"
@@ -671,6 +694,7 @@ export default function Dashboard() {
                 />
               </div>
             </div>
+            )}
           </div>
           {/* Kalimat sintesis -- menggabungkan 2 angka di atas + (kalau ada
               datanya) klien margin terbaik, jadi satu cerita singkat,
@@ -678,6 +702,7 @@ export default function Dashboard() {
               Seluruhnya dari field yang sudah di-fetch, tidak ada fabrikasi.
               Dikemas dalam strip tint aksen supaya tetap terasa bagian dari
               hero, bukan footnote pudar. */}
+          {canPeople && canFinance && (
           <p
             className="relative mt-5 rounded-lg px-3.5 py-2.5 text-xs"
             style={{ backgroundColor: "var(--accent-tint)", color: "var(--text-muted)" }}
@@ -694,9 +719,14 @@ export default function Dashboard() {
               </>
             )}
           </p>
+          )}
         </div>
+        </>
+        )}
 
+        {(canJobs || canFinance) && (
         <div className="space-y-4">
+          {canJobs && (
           <KpiCard
             label="Job Order Aktif"
             value={data.job_orders.open}
@@ -705,6 +735,8 @@ export default function Dashboard() {
             context={`${data.job_orders.filled} filled · ${data.candidates.total} kandidat`}
             progressPct={pct(data.job_orders.filled, data.job_orders.open + data.job_orders.filled)}
           />
+          )}
+          {canFinance && (
           <KpiCard
             label="Outstanding & Faktur"
             value={formatRupiah(data.finance.outstanding)}
@@ -713,12 +745,17 @@ export default function Dashboard() {
             context={`${data.finance.overdue} overdue · ${data.finance.faktur_belum} faktur belum dibuat`}
             progressPct={pct(data.finance.overdue, Math.max(data.finance.invoices_total, 1))}
           />
+          )}
         </div>
+        )}
       </div>
+      )}
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
         {/* Kolom kiri */}
+        {(canCrm || canJobs || canFinance) && (
         <div className="space-y-5 lg:col-span-2">
+          {canCrm && (
           <SectionCard
             category="crm"
             title="Pipeline Calon Klien"
@@ -790,7 +827,9 @@ export default function Dashboard() {
               </p>
             )}
           </SectionCard>
+          )}
 
+          {canJobs && (
           <SectionCard
             category="recruitment"
             title="Job Order"
@@ -830,7 +869,9 @@ export default function Dashboard() {
               </p>
             )}
           </SectionCard>
+          )}
 
+          {canFinance && (
           <SectionCard
             category="finance_accounting"
             title="Keuangan"
@@ -950,10 +991,12 @@ export default function Dashboard() {
               </div>
             </div>
           </SectionCard>
+          )}
         </div>
+        )}
 
         {/* Kolom kanan */}
-        <div className="space-y-5">
+        <div className={`space-y-5 ${canCrm || canJobs || canFinance ? "" : "lg:col-span-3"}`}>
           {/* Kartu "AI Executive Digest" dibuang sementara (permintaan user
               2026-09-16): isinya (`/chat/digest`) murni threshold check
               deterministik, tidak ada panggilan LLM sama sekali -- label
@@ -967,6 +1010,7 @@ export default function Dashboard() {
               sub-bagian -- semuanya sama-sama menjawab "apakah operasional
               SDM sehat", tidak ada alasan kuat jadi 3 kartu sendiri-sendiri
               (redesign dashboard 2026-09-15). */}
+          {canPeople && (
           <SectionCard category="workforce" title="Karyawan & Operasional">
             <SubSection title="Kepatuhan" first>
               <div className="space-y-3">
@@ -1037,6 +1081,7 @@ export default function Dashboard() {
                 Keuangan, karena keduanya sama-sama breakdown PER KLIEN dan
                 sebelumnya terpecah jadi 2 panel berbeda tanpa alasan kuat. */}
           </SectionCard>
+          )}
         </div>
       </div>
     </div>

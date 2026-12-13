@@ -107,6 +107,28 @@ AvatarRunner menahan audio sampai frame-nya siap, jadi **suara AI ikut
 tertunda sebesar itu**. Saat AI diam, frame terakhir diulang (tidak ada
 inferensi idle), sehingga wajah membeku saat diam.
 
+## Hasil uji nyata — RTX 4090 24 GB (2026-12-01)
+
+Server sewaan (Amsterdam, 2 core CPU, 64 GB RAM, driver 580 / CUDA 13), dijalankan
+**tanpa Docker** (container tanpa Docker-in-Docker): checkout resmi + venv Python
+3.10 dari `requirements.lock` (`uv pip install --no-deps`, karena lock memuat
+override nccl) + wheel `flash_attn` 2.8.0.post2 prebuilt (cu12, torch 2.7,
+cxx11abiTRUE) — tidak perlu kompilasi. Diukur dengan `scripts/bench_avatar.py`
+di host GPU, audio TTS bahasa Indonesia, foto persona tenant.
+
+| Varian | FPS (butuh 25) | Frame pertama (p95) | VRAM 1 sesi | Status |
+|---|---|---|---|---|
+| `pro` | **5,5** (5,1 dtk per 1,12 dtk audio) | — (tertinggal) | ~10,6 GB | ❌ tidak real-time |
+| `lite` (riset saja) | **41,5** | **567 ms** | ~5,6 GB | ✅ real-time |
+
+- Inferensi pertama memicu `torch.compile` beberapa menit di CPU 2 core;
+  tanpa pemanasan sesi kandidat pertama putus (heartbeat WS) dan avatar turun
+  ke foto diam. Kini server memanaskan diri saat start
+  (`FLASHHEAD_WARMUP_IMAGE`, default `examples/girl.png`; lite ±52 dtk).
+- `avatar-worker` di laptop (Indonesia) → FlashHead di Amsterdam lewat tunnel
+  SSH **turun ke foto diam** (antrean tertinggal): ±1 MB/dtk JPEG per sesi ke
+  arah worker plus RTT. Worker, LiveKit, dan FlashHead harus satu lokasi.
+
 ## Belum teruji (wajib divalidasi di server GPU)
 
 - Build image (CUDA devel + kompilasi flash_attn) dan start server.
