@@ -1,3 +1,6 @@
+from decimal import Decimal
+
+from app.core.money import round_rupiah
 from app.modules.payroll.tax import (
     TaxProfile,
     compute_pasal17_annual,
@@ -33,9 +36,27 @@ def test_compute_ter_bracket_and_zero():
     assert compute_ter(5_400_000, TaxProfile("tk", 0)) == 0
     # lapisan pertama non-nol TER A: >5.4jt s.d. 5.65jt = 0,25%
     assert compute_ter(5_650_000, TaxProfile("tk", 0)) == round(5_650_000 * 0.0025)
-    # kategori C tarif puncak lebih rendah dari A pada bruto sangat besar
-    big = 600_000_000
-    assert compute_ter(big, TaxProfile("k", 3)) < compute_ter(big, TaxProfile("tk", 0))
+    # kategori C tarif lebih rendah dari A pada bruto menengah
+    assert compute_ter(15_000_000, TaxProfile("k", 3)) < compute_ter(
+        15_000_000, TaxProfile("tk", 0)
+    )
+
+
+def test_compute_ter_sesuai_lampiran_pp_58_2023():
+    """Titik uji dari Lampiran PP 58/2023; tabel lama berhenti di 19-20%."""
+    a, b, c = TaxProfile("tk", 0), TaxProfile("k", 1), TaxProfile("k", 3)
+    # Kategori A: 15jt di lapis 13,75-15,1jt = 6% (tabel lama: 3%)
+    assert compute_ter(15_000_000, a) == 900_000
+    # Batas atas inklusif: 10,05jt masih 2%, 10.050.001 sudah 2,25%
+    assert compute_ter(10_050_000, a) == 201_000
+    assert compute_ter(10_050_001, a) == round_rupiah(Decimal(10_050_001) * Decimal("0.0225"))
+    # Kategori B: 30jt di lapis 29,35-31,45jt = 12%
+    assert compute_ter(30_000_000, b) == 3_600_000
+    # Kategori C: 100jt di lapis 95,6-110jt = 24%
+    assert compute_ter(100_000_000, c) == 24_000_000
+    # Tarif puncak 34% untuk semua kategori
+    for profile in (a, b, c):
+        assert compute_ter(2_000_000_000, profile) == 680_000_000
 
 
 def test_compute_ter_rounds_half_up_not_bankers():

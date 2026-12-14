@@ -18,9 +18,9 @@ def test_iuran_gaji_di_bawah_cap():
     # JP 2%+1% dari 5jt (di bawah cap)
     assert b.jp_employer == 100_000
     assert b.jp_employee == 50_000
-    # JKM 0,3% & JKK default kategori 2 (0,38%)
+    # JKM 0,3% & JKK default kategori 2 (risiko rendah, 0,54% PP 44/2015)
     assert b.jkm == 15_000
-    assert b.jkk == round(5_000_000 * 0.0038)
+    assert b.jkk == 27_000
     assert DEFAULT_JKK_CATEGORY == 2
 
 
@@ -41,9 +41,8 @@ def test_cap_kesehatan_dan_jp():
 def test_jkk_mengikuti_kategori_risiko():
     gaji = 10_000_000
     tarif = {kat: compute_contribution(gaji, kat).jkk for kat in range(1, 6)}
-    assert tarif[1] == round(gaji * 0.0024)
-    assert tarif[3] == round(gaji * 0.0054)
-    assert tarif[5] > tarif[1]
+    # Lampiran I PP 44/2015: 0,24% / 0,54% / 0,89% / 1,27% / 1,74%
+    assert tarif == {1: 24_000, 2: 54_000, 3: 89_000, 4: 127_000, 5: 174_000}
     # Tanpa parameter → pakai default kategori 2
     assert compute_contribution(gaji).jkk == compute_contribution(gaji, None).jkk
 
