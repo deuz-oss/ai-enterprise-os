@@ -4,8 +4,10 @@ PRD v3.0 Final — Opsi F: Talent-Centric Metered:
 - Internal mode (app_mode=internal atau tenants.billing_mode=internal): semua bundle aktif.
 - Commercial mode (app_mode=commercial + tenants.billing_mode=commercial): lisensi per SKU, metered.
 - 6 keys teknis dipertahankan (backward-compat), dijual sebagai 4 paket F:
-  Talent Cloud = sales_crm+recruitment, Workforce Cloud = people_ops,
-  Revenue Cloud = payroll+finance, Govern = accounting.
+  CRM & Recruitment = sales_crm+recruitment, Workforce = people_ops,
+  Payroll & Finance = payroll+finance, Accounting = accounting.
+  (Dulu bermerek "Talent/Workforce/Revenue/Govern Cloud"; nama diganti ke
+  kosakata sidebar Opsi G supaya Platform Admin tidak menampilkan merek lama.)
   BUNDLE_REGISTRY F adalah paket komersial, APP_REGISTRY adalah SKU teknis.
 
 Penegakan akses per-SKU (`require_licensed_app`) sudah dihapus sejak Opsi G
@@ -154,7 +156,7 @@ BUNDLE_REGISTRY: dict[str, BundleSpec] = {
         ),
         BundleSpec(
             key="talent",
-            name="Talent Cloud",
+            name="CRM & Recruitment",
             emoji="🧲",
             apps=("sales_crm", "recruitment"),
             description=(
@@ -166,7 +168,7 @@ BUNDLE_REGISTRY: dict[str, BundleSpec] = {
         ),
         BundleSpec(
             key="workforce",
-            name="Workforce Cloud",
+            name="Workforce",
             emoji="👥",
             apps=("people_ops",),
             description=(
@@ -178,7 +180,7 @@ BUNDLE_REGISTRY: dict[str, BundleSpec] = {
         ),
         BundleSpec(
             key="revenue",
-            name="Revenue Cloud",
+            name="Payroll & Finance",
             emoji="💳",
             apps=("payroll", "finance"),
             description=(
@@ -190,7 +192,7 @@ BUNDLE_REGISTRY: dict[str, BundleSpec] = {
         ),
         BundleSpec(
             key="govern",
-            name="Govern Cloud",
+            name="Accounting",
             emoji="📊",
             apps=("accounting",),
             description=(
