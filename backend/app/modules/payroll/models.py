@@ -210,6 +210,9 @@ class Payslip(TenantMixin, Base):
     gross: Mapped[Decimal] = mapped_column(Numeric(14, 2), default=0)
     pph21_method: Mapped[str] = mapped_column(String(20), default="ter")
     tax_pph21: Mapped[Decimal] = mapped_column(Numeric(14, 2), default=0)
+    # Premi JKK + JKM + BPJS Kesehatan yang dibayar pemberi kerja: menambah
+    # penghasilan bruto PPh 21 (PMK 168/2023) walau tidak dibayarkan tunai.
+    pph21_premi: Mapped[Decimal] = mapped_column(Numeric(14, 2), default=0, server_default="0")
     net_pay: Mapped[Decimal] = mapped_column(Numeric(14, 2), default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 

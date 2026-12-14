@@ -34,7 +34,12 @@ from app.modules.payroll.schemas import (
     RunCreate,
     TaxPreviewIn,
 )
-from app.modules.payroll.tax import TaxProfile, compute_pasal17_monthly_average, compute_ter
+from app.modules.payroll.tax import (
+    TaxProfile,
+    compute_pasal17_monthly_average,
+    compute_pph21_masa_terakhir,
+    compute_ter,
+)
 from app.modules.rates.service import get_effective_bpjs, get_effective_pph21
 
 # Transisi status yang diizinkan per jenis payrol (ADR-0006 / PRD Fase 9).
@@ -297,7 +302,6 @@ def generate_slips(db: Session, run_id: str, payload: GenerateSlipsRequest) -> l
             marital_status=(employee.marital_status.value if employee.marital_status else "tk"),
             dependents=employee.dependents or 0,
         )
-        tax = compute_ter(gross, profile)
         # Potongan admin bank otomatis (non-Mandiri) dari config
         from app.modules.rates.service import get_bank_fee
 
@@ -317,6 +321,21 @@ def generate_slips(db: Session, run_id: str, payload: GenerateSlipsRequest) -> l
             )
             bpjs_emp_total = to_decimal(breakdown.employee_total)
 
+        # Bruto PPh 21 = penghasilan + premi JKK/JKM/Kesehatan pemberi kerja.
+        premi = ZERO
+        iuran_pensiun = ZERO
+        if breakdown is not None:
+            premi = to_decimal(breakdown.jkk + breakdown.jkm + breakdown.kes_employer)
+            iuran_pensiun = to_decimal(breakdown.jht_employee + breakdown.jp_employee)
+        tax, pph21_method = _hitung_pph21(
+            db,
+            run,
+            employee.id,
+            profile,
+            bruto_bulan_ini=gross + premi,
+            iuran_bulan_ini=iuran_pensiun,
+        )
+
         other_deductions = round_rupiah(payload.deductions)
         total_deductions = other_deductions + bank_fee + bpjs_emp_total
         slip = Payslip(
@@ -329,8 +348,9 @@ def generate_slips(db: Session, run_id: str, payload: GenerateSlipsRequest) -> l
             overtime_amount=overtime_amount,
             deductions=total_deductions,
             gross=gross,
-            pph21_method="ter",
+            pph21_method=pph21_method,
             tax_pph21=tax,
+            pph21_premi=premi,
             net_pay=gross - tax - total_deductions,
         )
 
@@ -376,7 +396,8 @@ def generate_slips(db: Session, run_id: str, payload: GenerateSlipsRequest) -> l
                 "notes": prorata_note if k == "gaji_pokok" else None,
             }
             for c, k, n, a in comps_spec
-            if a > 0
+            # PPh 21 Desember bisa negatif (kelebihan potong dikembalikan).
+            if a > 0 or (k == "pph21" and a != 0)
         ]  # type: ignore[attr-defined]
         slips.append(slip)
 
@@ -523,7 +544,7 @@ def _recompute_slip_aggregates(db: Session, slip: Payslip) -> None:
         # Slip hasil generate yg pajaknya 0 (komponen pph21 tidak dibuat):
         # bruto baru bisa melewati batas TER -> komponen pajak perlu dibuat.
         new_tax = _slip_tax(db, slip, taxable_gross)
-        if new_tax > 0:
+        if new_tax != 0:
             tax_comp = PayslipComponent(
                 payslip_id=slip.id,
                 ctype=PayslipComponentType.deduction,
@@ -544,8 +565,9 @@ def _recompute_slip_aggregates(db: Session, slip: Payslip) -> None:
 
 
 def _slip_tax(db: Session, slip: Payslip, gross: Decimal) -> Decimal:
-    """PPh 21 TER slip ini untuk bruto tertentu (profil PTKP karyawan + tarif
-    ber-versi periode run -- sama dengan saat generate)."""
+    """PPh 21 slip ini untuk penghasilan kena pajak tertentu (profil PTKP
+    karyawan + tarif ber-versi periode run -- sama dengan saat generate).
+    Premi JKK/JKM/Kesehatan pemberi kerja yang tersimpan di slip ikut bruto."""
     run = _get_run(db, str(slip.run_id))
     employee = db.get(Employee, slip.employee_id)
     profile = TaxProfile.from_db(
@@ -556,7 +578,78 @@ def _slip_tax(db: Session, slip: Payslip, gross: Decimal) -> Decimal:
         ),
         dependents=(employee.dependents or 0) if employee else 0,
     )
-    return compute_ter(gross, profile)
+    tax, method = _hitung_pph21(
+        db,
+        run,
+        slip.employee_id,
+        profile,
+        bruto_bulan_ini=gross + to_decimal(slip.pph21_premi or 0),
+        iuran_bulan_ini=_iuran_pensiun_slip(slip),
+        exclude_slip_id=slip.id,
+    )
+    slip.pph21_method = method
+    return tax
+
+
+# Masa pajak terakhir pegawai tetap: PPh 21 dihitung ulang setahun (pasal 17).
+MASA_PAJAK_TERAKHIR = 12
+_IURAN_PENSIUN_CODES = {"jht_py", "jp_py"}
+
+
+def _iuran_pensiun_slip(slip: Payslip) -> Decimal:
+    """Iuran JHT + JP bagian karyawan di slip (pengurang penghasilan neto)."""
+    return sum(
+        (to_decimal(c.amount) for c in slip.components if c.code in _IURAN_PENSIUN_CODES),
+        ZERO,
+    )
+
+
+def _bruto_pph21_slip(slip: Payslip) -> Decimal:
+    """Bruto PPh 21 slip: komponen penghasilan kena pajak + premi pemberi kerja."""
+    taxable = sum(
+        (
+            to_decimal(c.amount)
+            for c in slip.components
+            if c.ctype == PayslipComponentType.earnings and c.code not in _NON_TAXABLE_EARNING_CODES
+        ),
+        ZERO,
+    )
+    return taxable + to_decimal(slip.pph21_premi or 0)
+
+
+def _hitung_pph21(
+    db: Session,
+    run: PayrollRun,
+    employee_id: Any,
+    profile: TaxProfile,
+    *,
+    bruto_bulan_ini: Decimal,
+    iuran_bulan_ini: Decimal,
+    exclude_slip_id: Any = None,
+) -> tuple[Decimal, str]:
+    """PPh 21 bulan ini sesuai PMK 168/2023: TER untuk Januari-November,
+    pasal 17 setahun dikurangi potongan sebelumnya untuk Desember."""
+    if run.month != MASA_PAJAK_TERAKHIR:
+        return compute_ter(bruto_bulan_ini, profile), "ter"
+
+    stmt = (
+        select(Payslip)
+        .join(PayrollRun, Payslip.run_id == PayrollRun.id)
+        .where(
+            Payslip.employee_id == employee_id,
+            PayrollRun.year == run.year,
+            PayrollRun.month < run.month,
+        )
+    )
+    if exclude_slip_id is not None:
+        stmt = stmt.where(Payslip.id != exclude_slip_id)
+    sebelumnya = list(db.execute(stmt).scalars())
+    bruto = bruto_bulan_ini + sum((_bruto_pph21_slip(s) for s in sebelumnya), ZERO)
+    iuran = iuran_bulan_ini + sum((_iuran_pensiun_slip(s) for s in sebelumnya), ZERO)
+    dipotong = sum((to_decimal(s.tax_pph21) for s in sebelumnya), ZERO)
+    bulan = len({s.run.month for s in sebelumnya}) + 1
+    tax = compute_pph21_masa_terakhir(bruto, iuran, bulan, dipotong, profile)
+    return tax, "pasal17"
 
 
 def update_saltab_component(db: Session, user, component_id: str, amount: Decimal):
@@ -1188,9 +1281,14 @@ def bukti_potong_pdf(db: Session, run_id: str, employee_id: str) -> tuple[bytes,
 
     rincian = [
         ["Uraian", "Jumlah (Rp)"],
-        ["Penghasilan Bruto Sebulan", f"{float(slip.gross):,.0f}"],
+        ["Penghasilan Bruto Sebulan", f"{float(_bruto_pph21_slip(slip)):,.0f}"],
         ["PTKP Setahun", f"{profile.ptkp_annual:,.0f}"],
-        ["Metode Perhitungan", f"TER Kategori {ter_category(profile)}"],
+        [
+            "Metode Perhitungan",
+            f"TER Kategori {ter_category(profile)}"
+            if slip.pph21_method != "pasal17"
+            else "Pasal 17 (masa pajak terakhir)",
+        ],
         ["PPh 21 Dipotong Bulan Ini", f"{float(slip.tax_pph21):,.0f}"],
     ]
     tbl = Table(rincian, colWidths=[100 * mm, 55 * mm])

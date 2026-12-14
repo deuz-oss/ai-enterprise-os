@@ -8,8 +8,15 @@ Dua metode yang didukung (PMK 168/2023):
 - **TER** (Tarif Efektif Rata-rata): metode default untuk pegawai tetap,
   berdasarkan penghasilan bruto bulanan dan kategori TER (A/B/C) dari
   status PTKP.
-- **Pasal 17**: progresif atas PKP setahun (dipakai pegawai tidak tetap /
-  hitung mundur); implementasi ini memakai PKP = bruto tahunan - PTKP.
+- **Pasal 17**: progresif atas PKP setahun. Untuk pegawai tetap dipakai di
+  masa pajak terakhir (Desember): PPh 21 setahun dihitung dari bruto setahun
+  dikurangi biaya jabatan (5%, maks Rp500.000 sebulan / Rp6.000.000 setahun),
+  iuran JHT & JP yang dibayar karyawan, dan PTKP; hasilnya dikurangi PPh 21
+  TER yang sudah dipotong Januari-November (`compute_pph21_masa_terakhir`).
+
+Penghasilan bruto untuk TER maupun setahun termasuk premi JKK, JKM, dan BPJS
+Kesehatan yang dibayar pemberi kerja (PMK 168/2023); iuran JHT & JP bagian
+pemberi kerja tidak termasuk.
 
 Tabel TER dicocokkan dengan Lampiran PP 58/2023 (Desember 2026).
 """
@@ -29,6 +36,11 @@ PTKP_DIRI_SENDIRI = 54_000_000
 PTKP_KAWIN = 4_500_000
 PTKP_TANGGUNGAN = 4_500_000
 MAX_TANGGUNGAN = 3
+
+# Biaya jabatan (PMK 250/PMK.03/2008 jo. PMK 168/2023): 5% bruto,
+# maks Rp500.000 sebulan (Rp6.000.000 setahun).
+BIAYA_JABATAN_RATE = Decimal("0.05")
+BIAYA_JABATAN_MAKS_BULANAN = Decimal(500_000)
 
 # Pasal 17: lapisan (batas atas PKP setahun, tarif).
 PASAL_17_BRACKETS: list[tuple[float, float]] = [
@@ -294,14 +306,13 @@ def compute_ter(gross_monthly: Any, profile: TaxProfile) -> Decimal:
     return ZERO
 
 
-def compute_pasal17_annual(annual_gross: Any, profile: TaxProfile) -> Decimal:
-    """PPh 21 setahun metode pasal 17 progresif atas PKP.
+def _pasal17_atas_pkp(taxable: Decimal, profile: TaxProfile) -> Decimal:
+    """Tarif progresif pasal 17 atas PKP setahun.
 
     PKP dibulatkan ke bawah ke ribuan rupiah penuh sebelum tarif diterapkan
-    (ketentuan UU PPh; dulu tidak dibulatkan sehingga pajak bisa lebih besar
-    beberapa rupiah dari seharusnya).
+    (ketentuan UU PPh).
     """
-    taxable = max(to_decimal(annual_gross) - profile.ptkp_annual, ZERO)
+    taxable = max(taxable, ZERO)
     taxable = (taxable / 1000).to_integral_value(rounding=ROUND_FLOOR) * 1000
     tax = ZERO
     previous_bound = ZERO
@@ -313,6 +324,50 @@ def compute_pasal17_annual(annual_gross: Any, profile: TaxProfile) -> Decimal:
         if taxable <= upper_bound:
             break
     return round_rupiah(tax)
+
+
+def compute_pasal17_annual(annual_gross: Any, profile: TaxProfile) -> Decimal:
+    """PPh 21 setahun metode pasal 17 progresif atas PKP = bruto - PTKP.
+
+    Dipakai preview rata-rata bulanan (pegawai tidak tetap). Pegawai tetap
+    memakai `compute_pph21_setahun` yang memperhitungkan biaya jabatan dan
+    iuran pensiun.
+    """
+    return _pasal17_atas_pkp(to_decimal(annual_gross) - profile.ptkp_annual, profile)
+
+
+def biaya_jabatan(bruto_setahun: Any, bulan_bekerja: int) -> Decimal:
+    """Biaya jabatan: 5% bruto, maks Rp500.000 x jumlah bulan bekerja."""
+    bulan = min(max(bulan_bekerja, 1), 12)
+    return round_rupiah(
+        min(to_decimal(bruto_setahun) * BIAYA_JABATAN_RATE, BIAYA_JABATAN_MAKS_BULANAN * bulan)
+    )
+
+
+def compute_pph21_setahun(
+    bruto_setahun: Any, iuran_pensiun_setahun: Any, bulan_bekerja: int, profile: TaxProfile
+) -> Decimal:
+    """PPh 21 terutang setahun pegawai tetap (pasal 17).
+
+    PKP = bruto - biaya jabatan - iuran JHT & JP dibayar karyawan - PTKP.
+    """
+    bruto = to_decimal(bruto_setahun)
+    neto = bruto - biaya_jabatan(bruto, bulan_bekerja) - to_decimal(iuran_pensiun_setahun)
+    return _pasal17_atas_pkp(neto - profile.ptkp_annual, profile)
+
+
+def compute_pph21_masa_terakhir(
+    bruto_setahun: Any,
+    iuran_pensiun_setahun: Any,
+    bulan_bekerja: int,
+    sudah_dipotong: Any,
+    profile: TaxProfile,
+) -> Decimal:
+    """PPh 21 masa pajak terakhir (Desember) = PPh 21 setahun dikurangi PPh 21
+    yang sudah dipotong di masa sebelumnya. Hasil negatif = kelebihan potong
+    yang dikembalikan ke karyawan."""
+    setahun = compute_pph21_setahun(bruto_setahun, iuran_pensiun_setahun, bulan_bekerja, profile)
+    return round_rupiah(setahun - to_decimal(sudah_dipotong))
 
 
 def compute_pasal17_monthly_average(
