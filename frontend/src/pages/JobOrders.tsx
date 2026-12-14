@@ -19,6 +19,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, formatRupiah } from "../api/client";
 import { useClientOptions } from "../api/lookups";
 import { ScoreBadge } from "../components/Ai";
+import { todayLocalIso } from "../lib/localDate";
 
 export interface JobOrder {
   id: string;
@@ -561,7 +562,7 @@ export default function JobOrders() {
             <input
               name="request_date"
               type="date"
-              defaultValue={extracted?.request_effective_date ?? new Date().toISOString().slice(0, 10)}
+              defaultValue={extracted?.request_effective_date ?? todayLocalIso()}
               title="Request Date"
               className="input"
             />

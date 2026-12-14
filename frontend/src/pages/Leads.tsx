@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { api, downloadFile, formatCurrency, formatRupiah } from "../api/client";
-import { useUserOptions } from "../api/lookups";
+import { CLIENT_OPTIONS_KEY, useUserOptions } from "../api/lookups";
 import {
   Briefcase,
   Building2,
@@ -421,6 +421,13 @@ export default function Leads() {
   const convertLead = useMutation({
     meta: { errorHandled: true },
     mutationFn: (id: string) => api.post<{ id: string; name: string }>(`/leads/${id}/convert`, {}),
+    // Konversi membuat klien baru: daftar klien & dropdown klien di modul
+    // lain perlu dimuat ulang, begitu pula data lead yang berubah.
+    onSuccess: () => {
+      invalidate();
+      qc.invalidateQueries({ queryKey: ["clients"] });
+      qc.invalidateQueries({ queryKey: CLIENT_OPTIONS_KEY });
+    },
   });
 
   // C3: drag-and-drop native (tanpa lib) — optimis update lalu mutasi.

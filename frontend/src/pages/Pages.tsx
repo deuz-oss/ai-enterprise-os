@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { Trash2 } from "lucide-react";
 import { api } from "../api/client";
 import TiptapEditor from "../components/editor/TiptapEditor";
@@ -321,8 +321,8 @@ function TreeLink({
   indent?: boolean;
 }) {
   return (
-    <a
-      href={to}
+    <Link
+      to={to}
       className={`block truncate rounded px-2 py-1 text-sm transition-colors hover:bg-[var(--hover)] ${
         indent ? "pl-6" : ""
       }`}
@@ -333,6 +333,6 @@ function TreeLink({
       }}
     >
       {label}
-    </a>
+    </Link>
   );
 }

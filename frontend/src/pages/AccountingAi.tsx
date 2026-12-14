@@ -5,6 +5,7 @@ import { Link } from "react-router-dom";
 import { closeSteps, type ChecklistFinding } from "../lib/closeChecklist";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, downloadFile, formatDate, formatRupiah } from "../api/client";
+import { todayLocalIso } from "../lib/localDate";
 
 interface OcrDraft {
   draft: {
@@ -772,7 +773,7 @@ interface BalanceSheetRow {
 }
 
 function BalanceSheetCard() {
-  const [asOf, setAsOf] = useState(() => new Date().toISOString().slice(0, 10));
+  const [asOf, setAsOf] = useState(() => todayLocalIso());
   const [activeAsOf, setActiveAsOf] = useState("");
   const bs = useQuery({
     queryKey: ["balance-sheet", activeAsOf],

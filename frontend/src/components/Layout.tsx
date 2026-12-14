@@ -1,7 +1,7 @@
 import { useMe } from "../api/auth";
 import { Suspense, useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { NavLink, Navigate, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { Link, NavLink, Navigate, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { Toaster } from "sonner";
 import {
   Ban,
@@ -52,6 +52,7 @@ import { ForbiddenPage } from "./ui/states";
 import { canOpenPath, guardedAreaOf } from "../lib/navAccess";
 import { notificationLink } from "../lib/notificationLink";
 import { shortcutLabel } from "../lib/platform";
+import { ErrorBoundary } from "./ErrorBoundary";
 
 interface NavItem {
   to: string;
@@ -785,9 +786,11 @@ export default function Layout() {
               ) : routeGuarded && me.isPending ? (
                 <PageFallback />
               ) : (
-                <Suspense fallback={<PageFallback />}>
-                  <Outlet />
-                </Suspense>
+                <ErrorBoundary key={location.pathname}>
+                  <Suspense fallback={<PageFallback />}>
+                    <Outlet />
+                  </Suspense>
+                </ErrorBoundary>
               )}
             </ChatRealtimeProvider>
           </div>
@@ -885,32 +888,24 @@ function PageTreeSection({
       <div className="space-y-0.5">
         {roots.map((p) => (
           <div key={p.id}>
-            <a
-              href={`/pages/${p.id}`}
-              onClick={(e) => {
-                e.preventDefault();
-                navigate(`/pages/${p.id}`);
-              }}
+            <Link
+              to={`/pages/${p.id}`}
               className="block truncate rounded-lg px-2.5 py-1.5 text-sm transition-colors hover:bg-[var(--hover)]"
               style={{ color: pathname === `/pages/${p.id}` ? "var(--text)" : "var(--text-muted)" }}
             >
               {p.icon} {p.title}
-            </a>
+            </Link>
             {(pages.data ?? [])
               .filter((c) => c.parent_id === p.id)
               .map((c) => (
-                <a
+                <Link
                   key={c.id}
-                  href={`/pages/${c.id}`}
-                  onClick={(e) => {
-                    e.preventDefault();
-                    navigate(`/pages/${c.id}`);
-                  }}
+                  to={`/pages/${c.id}`}
                   className="block truncate rounded-lg py-1.5 pl-7 pr-2.5 text-xs transition-colors hover:bg-[var(--hover)]"
                   style={{ color: pathname === `/pages/${c.id}` ? "var(--text)" : "var(--text-muted)" }}
                 >
                   {c.icon} {c.title}
-                </a>
+                </Link>
               ))}
           </div>
         ))}

@@ -77,6 +77,10 @@ export function RecordingPlayer({
 
   async function load() {
     if (!containerRef.current) return;
+    // Muat ulang setelah error: buang instance lama dulu supaya tidak ada
+    // dua waveform bertumpuk di kontainer yang sama.
+    wsRef.current?.destroy();
+    wsRef.current = null;
     setState("loading");
     setError("");
     try {
