@@ -149,7 +149,8 @@ export default function PlatformTenants() {
     queryFn: () => api.get<LicenseRow[]>(`/platform/tenants/${expandedId}/licenses`),
     enabled: Boolean(expandedId),
   });
-  // 4 bundel komersial Opsi F (Talent/Workforce/Revenue/Govern Cloud) — dari
+  // 4 bundel komersial Opsi F (CRM & Recruitment, Workforce, Payroll & Finance,
+  // Accounting; dulu bermerek "... Cloud") — dari
   // backend (core/apps.py BUNDLE_REGISTRY), bukan hardcode, supaya selalu
   // sinkron dengan definisi resmi.
   const { data: bundles } = useQuery({

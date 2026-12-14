@@ -365,7 +365,8 @@ def test_tenant_usage_report(client):
         line["amount"] for line in now_data["lines"] if line["amount"] is not None
     )
 
-    # Cabut lisensi Talent Cloud → baris talent hilang sepenuhnya (bukan qty=0)
+    # Cabut lisensi CRM & Recruitment (dulu Talent Cloud) → baris talent
+    # hilang sepenuhnya (bukan qty=0)
     for key in ("sales_crm", "recruitment"):
         revoke = client.patch(
             f"/api/v1/platform/tenants/{tenant_id}/licenses/{key}",

@@ -18,7 +18,7 @@ Belum tercakup (lihat diskusi PRD v3.0 §2):
 - Shadow billing talent nonaktif >180 hari (butuh field `last_match_at`
   yang belum ada di skema) — talent aktif dihitung sederhana:
   `tp_status in (baru, diproses)` tanpa masa tenggang.
-- Govern Cloud: PRD memberi rentang harga (5-7jt), bukan angka pasti —
+- Accounting (dulu Govern Cloud): PRD memberi rentang harga (5-7jt), bukan angka pasti —
   tidak ada field harga per tenant, jadi baris ini selalu `amount=None`.
 - AI Add-on: pemakaian token tidak diinstrumentasi di titik panggil LLM
   manapun — baris ini selalu `amount=None`.
@@ -169,7 +169,7 @@ def _compute_usage_locked(db: Session, tenant_id: UUID, period: str | None) -> d
         lines.append(
             {
                 "sku": "talent",
-                "label": "Talent Cloud — talent aktif",
+                "label": "CRM & Recruitment — talent aktif",
                 "metric": "talent aktif",
                 "qty": talent_qty,
                 "rate": 15_000,
@@ -183,7 +183,7 @@ def _compute_usage_locked(db: Session, tenant_id: UUID, period: str | None) -> d
         lines.append(
             {
                 "sku": "talent",
-                "label": "Talent Cloud — match execution",
+                "label": "CRM & Recruitment — match execution",
                 "metric": "match execution",
                 "qty": match_qty,
                 "rate": 2_000,
@@ -198,7 +198,7 @@ def _compute_usage_locked(db: Session, tenant_id: UUID, period: str | None) -> d
         lines.append(
             {
                 "sku": "workforce",
-                "label": "Workforce Cloud",
+                "label": "Workforce",
                 "metric": "employee aktif",
                 "qty": emp_qty,
                 "rate": 10_000,
@@ -215,7 +215,7 @@ def _compute_usage_locked(db: Session, tenant_id: UUID, period: str | None) -> d
         lines.append(
             {
                 "sku": "revenue",
-                "label": "Revenue Cloud",
+                "label": "Payroll & Finance",
                 "metric": "invoice+faktur",
                 "qty_invoice": inv_qty,
                 "qty_faktur": faktur_qty,
@@ -229,7 +229,7 @@ def _compute_usage_locked(db: Session, tenant_id: UUID, period: str | None) -> d
         lines.append(
             {
                 "sku": "govern",
-                "label": "Govern Cloud",
+                "label": "Accounting",
                 "metric": "flat",
                 "amount": None,
                 "note": "Harga flat (5-7jt) belum dikonfigurasi per tenant",
