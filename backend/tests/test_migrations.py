@@ -9,7 +9,7 @@ from pathlib import Path
 from alembic import command
 from alembic.config import Config
 from app.core.database import Base
-from sqlalchemy import create_engine, inspect
+from sqlalchemy import create_engine, inspect, text
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 
@@ -45,6 +45,40 @@ def test_upgrade_head_identik_dengan_create_all(tmp_path):
             mig_cols = {c["name"] for c in insp.get_columns(table_name)}
             meta_cols = set(Base.metadata.tables[table_name].columns.keys())
             assert mig_cols == meta_cols, f"Kolom beda di tabel {table_name}"
+    finally:
+        engine.dispose()
+
+
+def test_upgrade_tarif_dengan_unik_bank_tanpa_nama(tmp_path):
+    """Regresi: `create_all` model lama membuat unik `bank_name` tanpa nama,
+    sehingga e3a7c1d9b2f4 gagal mencari `uq_bank_fee_name`."""
+    url = _sqlite_url(tmp_path / "unnamed.db")
+    engine = create_engine(url)
+    try:
+        command.upgrade(_alembic_config(url), "d0f6b2c4e5a7")
+        with engine.begin() as conn:
+            ddl = conn.execute(
+                text("SELECT sql FROM sqlite_master WHERE name = 'bank_fee_configs'")
+            ).scalar_one()
+            assert "CONSTRAINT uq_bank_fee_name " in ddl
+            conn.execute(text("DROP TABLE bank_fee_configs"))
+            conn.execute(text(ddl.replace("CONSTRAINT uq_bank_fee_name ", "")))
+            conn.execute(
+                text(
+                    "INSERT INTO bank_fee_configs (id, bank_name, fee, is_mandiri_group) "
+                    "VALUES ('baris-lama', 'BCA', 3500, 0)"
+                )
+            )
+
+        command.upgrade(_alembic_config(url), "head")
+
+        uniques = inspect(engine).get_unique_constraints("bank_fee_configs")
+        assert {u["name"]: u["column_names"] for u in uniques} == {
+            "uq_bank_fee_tenant_name": ["tenant_id", "bank_name"]
+        }
+        with engine.connect() as conn:
+            rows = conn.execute(text("SELECT id, tenant_id FROM bank_fee_configs")).all()
+        assert ("baris-lama", None) in [tuple(r) for r in rows]
     finally:
         engine.dispose()
 
