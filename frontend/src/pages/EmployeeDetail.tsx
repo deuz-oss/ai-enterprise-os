@@ -23,6 +23,7 @@ import {
 } from "../components/ui";
 import type { EmployeeRow } from "./Employees";
 import { useTabParam } from "../lib/tabParam";
+import { todayLocalIso } from "../lib/localDate";
 
 /** Halaman detail karyawan (`/employees/:id`) -- konsolidasi 11 seksi yang
  * dulu jadi satu blok scroll panjang di bawah baris terpilih di
@@ -751,7 +752,7 @@ export default function EmployeeDetail() {
   // Tier 2: kontrak yang periodenya mencakup hari ini -- ditampilkan di
   // header supaya "sedang di bawah kontrak apa" kebaca tanpa buka tab
   // Kontrak Kerja.
-  const todayIso = new Date().toISOString().slice(0, 10);
+  const todayIso = todayLocalIso();
   const activeContract =
     (contracts ?? []).find(
       (c) => c.start_date && c.start_date <= todayIso && (!c.end_date || c.end_date >= todayIso)
