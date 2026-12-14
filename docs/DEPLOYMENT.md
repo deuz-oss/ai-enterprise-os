@@ -66,8 +66,15 @@ docker compose -f docker-compose.prod.yml --env-file .env.production build
 docker compose -f docker-compose.prod.yml --env-file .env.production up -d
 ```
 
-Entrypoint migrasi bersifat idempoten — versi lama yang belum pernah pakai
-Alembic akan di-stamp `head` otomatis sebelum upgrade.
+Entrypoint migrasi bersifat idempoten. Untuk database berisi data yang belum
+pernah pakai Alembic (tanpa tabel `alembic_version`), skemanya dicocokkan dulu:
+
+- lengkap → di-stamp `head`;
+- hanya kurang `tenant_id` di tabel tarif → di-stamp `d0f6b2c4e5a7`, lalu di-upgrade;
+- kurang yang lain → backend **tidak start** dan log menampilkan tabel/kolom yang
+  kurang. Backup dulu, tentukan revisi yang cocok, lalu jalankan
+  `docker compose -f docker-compose.prod.yml --env-file .env.production run --rm backend alembic stamp <revisi>`
+  dan `up -d` lagi.
 
 Rollback aplikasi (tanpa DB): checkout tag sebelumnya lalu ulangi build+up.
 Rollback skema: `docker compose ... run --rm backend alembic downgrade <rev>`
