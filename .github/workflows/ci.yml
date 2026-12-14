@@ -51,7 +51,7 @@ jobs:
 
       - name: Install dependencies
         working-directory: frontend
-        run: npm install
+        run: npm ci
 
       # Hanya aturan hooks; warning tidak menggagalkan CI (lihat eslint.config.js).
       - name: Lint (eslint)
