@@ -71,7 +71,7 @@ Continuous Improvement
 | ASF-IMPLEMENTATION (Engineering Blueprint) | 🚧 In Progress |
 | Repository Governance | 🚧 In Progress |
 | Source Code | 🚧 In Progress — backend FastAPI (`backend/app/modules/`), frontend React, mobile Flutter v1 (`mobile/`), agen suara `agent/`, PoC `avatar-worker/`; Fase 1–73 tercatat di `CHANGELOG.md` |
-| Testing | 🚧 In Progress — pytest backend (70 file `backend/tests/test_*.py`, termasuk isolasi tenant & drift migrasi), tes `agent/` & `avatar-worker/`, Vitest frontend; semua dijalankan CI (`.github/workflows/ci.yml`). Belum: uji performa di server GPU |
+| Testing | 🚧 In Progress — pytest backend (93 file `backend/tests/test_*.py` per 2026-12-14, termasuk isolasi tenant & drift migrasi), tes `agent/` & `avatar-worker/`, Vitest frontend; semua dijalankan CI (`.github/workflows/ci.yml`). Belum: uji performa di server GPU |
 | Production Deployment | 🚧 Disiapkan — `docker-compose.prod.yml` (+ profile `voice`), `deploy/setup-vps.sh`, `docs/DEPLOYMENT.md`; repo tidak mencatat server produksi yang sedang berjalan |
 
 Implementasi aktual dicatat per fase produk (Fase 1–73) di `docs/02-product/FEATURE_ROADMAP.md`, `docs/02-product/PRD.md` §5, dan `CHANGELOG.md`. Catatan implementasi pada Phase 3–8 di bawah adalah pemetaan kasar ke fase-fase itu (per 2026-10-30).
@@ -246,9 +246,9 @@ Status
 
 Catatan implementasi (2026-10-30)
 
-* Aplikasi web React (41 halaman di `frontend/src/pages/`): Dashboard, Finance, Accounting, Employees, Payroll, Pipeline/CRM, Job Orders, Talent Pool, AI Interview, Chat, plus portal publik (karier, onboarding, portal klien).
+* Aplikasi web React (42 halaman di `frontend/src/pages/` per 2026-12-14): Dashboard, Finance, Accounting, Employees, Payroll, Pipeline/CRM, Job Orders, Talent Pool, AI Interview, Chat, plus portal publik (karier, onboarding, portal klien).
 * Mobile app internal v1 (Flutter, `mobile/`).
-* Belum ada "Executive Command Center" terpisah; Dashboard (`/overview`) yang menjalankan peran itu.
+* Belum ada "Executive Command Center" terpisah; Dashboard (route `/`) yang menjalankan peran itu.
 
 ---
 

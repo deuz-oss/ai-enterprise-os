@@ -6,7 +6,7 @@ Guidance for AI coding agents working in this repo.
 
 - **Backend** (`backend/`): FastAPI modular monolith, Python 3.12+, SQLAlchemy 2, Alembic. Install the locked versions CI/production use: `pip install -r requirements-dev.lock && pip install --no-deps -e .` into `backend/.venv`.
 - Dependency versions are locked in `backend/requirements.lock` (runtime, used by the Docker image) and `backend/requirements-dev.lock` (CI). `pyproject.toml` only declares lower bounds. After changing dependencies, regenerate both as universal locks (platform markers, so they install on Linux CI/Docker **and** Windows dev): `uv pip compile pyproject.toml --universal --python-version 3.12 -o requirements.lock` and the same with `--extra dev -o requirements-dev.lock`.
-- **Frontend** (`frontend/`): React 18 + TypeScript + Vite + Tailwind + TanStack Query. Unit tests: Vitest (`npm test`, also run in CI); no ESLint is configured.
+- **Frontend** (`frontend/`): React 18 + TypeScript + Vite + Tailwind + TanStack Query. Unit tests: Vitest (`npm test`). ESLint is configured (`npm run lint`, hooks rules only; warnings do not fail CI) and there is a bundle-size budget (`npm run size`). Install with `npm ci` so the lockfile is respected.
 - **Mobile** (`mobile/`): Flutter (internal staff app v1). Source ditulis manual tanpa SDK — sebelum build jalankan `flutter create . --org id.aeos --platforms=android,ios` untuk generate folder platform. Default API URL via `--dart-define=AEOS_API_URL`.
 - Tooling config lives in **two** places: root `pyproject.toml` (ruff/mypy/pytest) and `backend/pyproject.toml` (deps, pytest). Ruff line-length is 100.
 
@@ -23,7 +23,7 @@ make fmt         # ruff format + ruff check --fix
 - Single test: `cd backend && python -m pytest tests/test_presales.py::test_name -q`
 - Frontend verification (also the TS typecheck): `cd frontend && npm run build` (runs `tsc && vite build`)
 - Tests don't need Docker/DB services: `conftest.py` swaps in in-memory SQLite via `dependency_overrides[get_db]` and sets `APP_ENV=test`.
-- CI (`.github/workflows/ci.yml`) runs ruff on `backend`, mypy on `backend/app`, pytest from repo root, frontend build, and Docker builds — mirror these locally before pushing.
+- CI (`.github/workflows/ci.yml`) runs ruff on `backend`, mypy on `backend/app`, pytest from repo root; for the frontend `npm ci`, eslint, vitest, build and the bundle-size budget; pytest for `agent/` and `avatar-worker/`; and Docker builds — mirror these locally before pushing.
 - Test auth helper `_auth_header` seeds an admin **directly via DB**, then logs in: `/auth/register` is admin-only by design.
 
 ## Config & environment quirks

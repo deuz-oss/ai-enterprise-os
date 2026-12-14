@@ -4,9 +4,11 @@ Sistem operasional end-to-end untuk perusahaan **outsourcing (manpower services)
 pipeline calon klien → onboarding klien + dokumen legalitas → rekrutmen
 (job order, kandidat, placement) → HRD → payrol & PPh21 → finance & akunting.
 
-> Status: **Semua fase roadmap selesai** (MVP s/d AI Layer + platform:
-> multi-tenant SaaS, TTE, BPJS, mobile app internal).
-> Lihat [PRD](docs/02-product/PRD.md) & [roadmap](docs/02-product/FEATURE_ROADMAP.md).
+> Status: sebagian besar fase sudah berjalan (MVP s/d AI Layer + platform:
+> multi-tenant SaaS, TTE, BPJS, mobile app internal); beberapa fase masih
+> sebagian atau belum dimulai. Status per fase ada di
+> [roadmap](docs/02-product/FEATURE_ROADMAP.md) dan sisa pekerjaan di
+> [PRD §15 Backlog Terbuka](docs/02-product/PRD.md).
 
 ## Quick start
 
