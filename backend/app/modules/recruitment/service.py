@@ -14,6 +14,7 @@ from app.core.database import assert_not_referenced, parse_uuid
 from app.core.llm import ai_configured, chat_completion, embed_texts, vision_completion
 from app.core.pagination import paginate, search_filter
 from app.modules import audit
+from app.modules.auth.service import ensure_tenant_user
 from app.modules.blacklist import matching as blacklist_matching
 from app.modules.clients.models import Client
 from app.modules.recruitment.models import (
@@ -901,18 +902,22 @@ def _offering_letter_pdf(
         placement.start_date.strftime("%d %B %Y") if placement.start_date else "menyusul konfirmasi"
     )
 
+    # Nama kandidat/klien/JO masuk markup reportlab: wajib di-escape, kalau
+    # tidak nama berisi `<` atau `&` membuat PDF gagal dibuat.
+    from xml.sax.saxutils import escape as _x
+
     story = [
-        Paragraph(f"<b>{tenant_name}</b>", styles["Heading2"]),
+        Paragraph(f"<b>{_x(tenant_name)}</b>", styles["Heading2"]),
         Spacer(1, 4),
         Paragraph(f"{today}", normal),
         Spacer(1, 14),
         Paragraph("<b>SURAT PENAWARAN KERJA</b>", styles["Heading3"]),
         Spacer(1, 10),
-        Paragraph(f"Kepada Yth. <b>{candidate.full_name}</b>", normal),
+        Paragraph(f"Kepada Yth. <b>{_x(candidate.full_name)}</b>", normal),
         Spacer(1, 10),
         Paragraph(
             f"Dengan hormat, sehubungan dengan proses rekrutmen untuk posisi "
-            f"<b>{jo.title}</b> pada klien <b>{client.name}</b>, dengan ini kami "
+            f"<b>{_x(jo.title)}</b> pada klien <b>{_x(client.name)}</b>, dengan ini kami "
             f"sampaikan penawaran bekerja dengan rincian sebagai berikut:",
             normal,
         ),
@@ -934,7 +939,7 @@ def _offering_letter_pdf(
             normal,
         ),
         Spacer(1, 20),
-        Paragraph(f"Hormat kami,<br/>{tenant_name}", normal),
+        Paragraph(f"Hormat kami,<br/>{_x(tenant_name)}", normal),
     ]
     doc.build(story)
     return buf.getvalue()
@@ -1158,6 +1163,7 @@ def create_interview(
 ) -> InterviewSchedule:
     candidate = _get_candidate(db, str(payload.candidate_id))
     jo = _get_job_order(db, str(payload.job_order_id))
+    ensure_tenant_user(db, payload.interviewer_id)
     sched = InterviewSchedule(
         candidate_id=candidate.id,
         job_order_id=jo.id,
@@ -1304,7 +1310,10 @@ def update_interview(
     sched = db.get(InterviewSchedule, parse_uuid(interview_id))
     if not sched:
         raise HTTPException(status_code=404, detail="Interview tidak ditemukan")
-    for field, value in payload.model_dump(exclude_unset=True).items():
+    data = payload.model_dump(exclude_unset=True)
+    if data.get("interviewer_id") is not None:
+        ensure_tenant_user(db, data["interviewer_id"])
+    for field, value in data.items():
         setattr(sched, field, value)
     db.commit()
     db.refresh(sched)

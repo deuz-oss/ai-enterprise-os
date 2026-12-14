@@ -106,14 +106,15 @@ def _get_bpjs_config(db, effective_date):
     from sqlalchemy import select
 
     from app.modules.rates.models import BpjsConfig
+    from app.modules.rates.scope import tenant_first, visible_clause
 
     if isinstance(effective_date, str):
         effective_date = _date.fromisoformat(effective_date)
     return (
         db.execute(
             select(BpjsConfig)
-            .where(BpjsConfig.effective_from <= effective_date)
-            .order_by(BpjsConfig.effective_from.desc())
+            .where(BpjsConfig.effective_from <= effective_date, visible_clause(BpjsConfig))
+            .order_by(BpjsConfig.effective_from.desc(), tenant_first(BpjsConfig))
         )
         .scalars()
         .first()

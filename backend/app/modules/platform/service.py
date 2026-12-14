@@ -10,7 +10,7 @@ from __future__ import annotations
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.modules.auth.models import UserRole
@@ -100,11 +100,31 @@ def provision_tenant(db: Session, payload: TenantCreate) -> TenantProvisionedOut
     )
 
 
+def _revoke_tenant_sessions(db: Session, tenant_id: UUID) -> None:
+    """Cabut semua token aktif akun tenant (naikkan token_version).
+
+    Login sudah ditolak untuk tenant ditangguhkan, tapi token yang terbit
+    sebelumnya (berlaku 8 jam) dulu tetap bisa dipakai sampai kedaluwarsa.
+    """
+    from sqlalchemy import update
+
+    from app.modules.auth.models import User
+
+    db.execute(
+        update(User)
+        .where(User.tenant_id == tenant_id)
+        .values(token_version=func.coalesce(User.token_version, 0) + 1)
+        .execution_options(synchronize_session=False)
+    )
+
+
 def update_tenant(db: Session, tenant_id: UUID, payload: TenantUpdate) -> TenantOut:
     tenant = _get_tenant(db, tenant_id)
     if payload.name is not None:
         tenant.name = payload.name
     if payload.status is not None:
+        if payload.status != TenantStatus.active and tenant.status == TenantStatus.active:
+            _revoke_tenant_sessions(db, tenant.id)
         tenant.status = payload.status
     if payload.billing_mode is not None:
         tenant.billing_mode = payload.billing_mode

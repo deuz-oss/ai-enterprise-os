@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import hmac
 import logging
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
@@ -22,6 +24,14 @@ logger = logging.getLogger(__name__)
 _STATE_PURPOSE = "google_oauth_state"
 _STATE_TTL_MINUTES = 10
 _STATE_ALGORITHM = "HS256"
+
+
+def _state_key(secret_key: str) -> str:
+    """Kunci turunan khusus state OAuth: state yang bocor (ikut URL redirect)
+    tidak boleh pernah lolos verifikasi sebagai access token."""
+    return hmac.new(secret_key.encode(), b"aeos:google-oauth-state", hashlib.sha256).hexdigest()
+
+
 _DEFAULT_SYNC_WINDOW_DAYS = 90
 
 
@@ -31,7 +41,11 @@ def _get_connection(db: Session, user_id) -> GoogleMailboxConnection | None:
     ).scalar_one_or_none()
 
 
-def build_authorize_url(user) -> str:
+def nonce_hash(nonce: str) -> str:
+    return hashlib.sha256(nonce.encode()).hexdigest()
+
+
+def build_authorize_url(user, nonce: str) -> str:
     """`state` bawa identitas user + tenant lewat JWT bertanda tangan (pola
     sama `security.create_access_token`) -- dipakai lagi saat callback
     karena Google me-redirect browser TANPA header Authorization kita,
@@ -43,29 +57,42 @@ def build_authorize_url(user) -> str:
             "sub": str(user.id),
             "tid": str(user.tenant_id),
             "purpose": _STATE_PURPOSE,
+            # Mengikat state ke browser yang memulai alur (cookie HttpOnly,
+            # lihat router). Tanpa ini penyerang bisa mengirim URL authorize
+            # miliknya ke korban dan token Gmail korban tersimpan di akun
+            # penyerang (login CSRF OAuth).
+            "nh": nonce_hash(nonce),
             "exp": datetime.now(UTC) + timedelta(minutes=_STATE_TTL_MINUTES),
         },
-        settings.secret_key,
+        _state_key(settings.secret_key),
         algorithm=_STATE_ALGORITHM,
     )
     return google_client.build_authorize_url(state=state)
 
 
-def _decode_state(state: str) -> tuple[str, str]:
+def _decode_state(state: str, nonce: str | None) -> tuple[str, str]:
     settings = get_settings()
     try:
-        payload = jwt.decode(state, settings.secret_key, algorithms=[_STATE_ALGORITHM])
+        payload = jwt.decode(state, _state_key(settings.secret_key), algorithms=[_STATE_ALGORITHM])
     except jwt.PyJWTError as exc:
         raise HTTPException(
             status_code=400, detail="State OAuth tidak valid atau kedaluwarsa"
         ) from exc
     if payload.get("purpose") != _STATE_PURPOSE or not payload.get("sub") or not payload.get("tid"):
         raise HTTPException(status_code=400, detail="State OAuth tidak valid")
+    expected = str(payload.get("nh") or "")
+    if not nonce or not expected or not hmac.compare_digest(expected, nonce_hash(nonce)):
+        raise HTTPException(
+            status_code=400,
+            detail="Sesi hubungkan Google tidak cocok. Mulai lagi dari tombol Hubungkan.",
+        )
     return str(payload["sub"]), str(payload["tid"])
 
 
-def handle_callback(db: Session, *, code: str, state: str) -> GoogleMailboxConnection:
-    user_id_raw, tenant_id_raw = _decode_state(state)
+def handle_callback(
+    db: Session, *, code: str, state: str, nonce: str | None
+) -> GoogleMailboxConnection:
+    user_id_raw, tenant_id_raw = _decode_state(state, nonce)
     user_id = parse_uuid(user_id_raw)
     # Request ini tidak lewat `TenantContextMiddleware` yang normal (tidak
     # ada header Authorization dari redirect Google) -- isi konteks tenant

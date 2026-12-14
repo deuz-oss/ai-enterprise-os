@@ -10,8 +10,10 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.database import parse_uuid
+from app.core.export_safe import safe_csv_writer
 from app.core.pagination import paginate, search_filter
 from app.modules import audit
+from app.modules.auth.service import ensure_tenant_user
 from app.modules.presales.models import (
     ActivityType,
     Agreement,
@@ -816,7 +818,7 @@ def leads_import_template_csv() -> str:
     impor massal lead dari CSV (mis. hasil ekspor pameran dagang, direktori
     bisnis publik, atau daftar prospek yang sudah dikumpulkan manual/legal)."""
     buffer = io.StringIO(newline="")
-    writer = csv.writer(buffer, delimiter=";")
+    writer = safe_csv_writer(buffer, delimiter=";")
     writer.writerow(LEAD_IMPORT_HEADER)
     writer.writerow(
         [
@@ -979,6 +981,8 @@ def update_lead(db: Session, lead_id: str, payload: LeadUpdate) -> Lead:
         data["fx_rate_to_idr"] = _resolve_fx_rate(data["currency"], fx_rate_provided)
     elif "fx_rate_to_idr" in data:
         data["fx_rate_to_idr"] = _resolve_fx_rate(lead.currency, data["fx_rate_to_idr"])
+    if data.get("owner_id") is not None:
+        ensure_tenant_user(db, data["owner_id"])
     for field, value in data.items():
         setattr(lead, field, value)
     db.commit()

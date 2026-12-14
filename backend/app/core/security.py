@@ -83,20 +83,26 @@ def access_token_for(user) -> str:
 
 
 def decode_token(token: str) -> str | None:
-    try:
-        payload = jwt.decode(token, settings.secret_key, algorithms=[ALGORITHM])
-    except jwt.PyJWTError:
-        return None
-    sub = payload.get("sub")
+    payload = decode_token_payload(token)
+    sub = payload.get("sub") if payload else None
     return str(sub) if sub else None
 
 
 def decode_token_payload(token: str) -> dict | None:
+    """Payload access token, atau None.
+
+    JWT lain yang ditandatangani kunci yang sama tapi punya klaim `purpose`
+    (mis. state OAuth Google, yang ikut URL redirect dan tercatat di riwayat
+    browser/log) BUKAN access token dan ditolak -- dulu state itu bisa
+    dipakai sebagai Bearer selama 10 menit.
+    """
     try:
         payload = jwt.decode(token, settings.secret_key, algorithms=[ALGORITHM])
     except jwt.PyJWTError:
         return None
-    return payload if isinstance(payload, dict) else None
+    if not isinstance(payload, dict) or "purpose" in payload:
+        return None
+    return payload
 
 
 def get_current_user(

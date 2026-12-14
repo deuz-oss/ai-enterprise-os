@@ -1,4 +1,3 @@
-import csv
 import hashlib
 import io
 import secrets
@@ -6,6 +5,7 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
+from xml.sax.saxutils import escape as _x
 
 from fastapi import HTTPException
 from sqlalchemy import func, select
@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.core import errors
 from app.core.database import parse_uuid
+from app.core.export_safe import safe_csv_writer, safe_row
 from app.core.money import ZERO, round_rupiah, to_decimal
 from app.modules.hrd.models import Employee, EmployeeStatus
 from app.modules.payroll.models import (
@@ -866,7 +867,7 @@ def saltab_export_csv(db: Session, run_id: str) -> tuple[str, str]:
     """Ekspor CSV grid Saltab (pengganti file Excel manual)."""
     run = _get_run(db, run_id)
     buffer = io.StringIO(newline="")
-    writer = csv.writer(buffer, delimiter=";")
+    writer = safe_csv_writer(buffer, delimiter=";")
     writer.writerow(["Karyawan", "Komponen", "Jenis", "Nominal", "Sumber"])
     for row in saltab_view(db, run_id):
         for comp in row["components"]:
@@ -921,8 +922,16 @@ def saltab_export_excel(db: Session, run_id: str) -> tuple[bytes, str]:
     for row in saltab_view(db, run_id):
         for comp in row["components"]:
             ws.append(
-                [row["employee_name"], comp["name"], comp["ctype"], comp["amount"], comp["source"]]
-            )  # noqa: E501
+                safe_row(
+                    [
+                        row["employee_name"],
+                        comp["name"],
+                        comp["ctype"],
+                        comp["amount"],
+                        comp["source"],
+                    ]
+                )
+            )
             for col, align in [
                 (1, align_left),
                 (2, align_left),
@@ -937,7 +946,7 @@ def saltab_export_excel(db: Session, run_id: str) -> tuple[bytes, str]:
                     c.number_format = "#,##0"
             row_idx += 1
         thp = row["total_earnings"] - row["total_deductions"]
-        ws.append([row["employee_name"], "TOTAL THP", "", thp, ""])
+        ws.append(safe_row([row["employee_name"], "TOTAL THP", "", thp, ""]))
         for col in range(1, 6):
             c = ws.cell(row=row_idx, column=col)
             c.fill = thp_fill
@@ -1044,8 +1053,8 @@ def saltab_export_pdf(db: Session, run_id: str) -> tuple[bytes, str]:
         for r_idx in range(len(data)):
             for c_idx in range(len(data[0])):
                 if isinstance(data[r_idx][c_idx], str) and len(data[r_idx][c_idx]) > 28:
-                    data[r_idx][c_idx] = Paragraph(data[r_idx][c_idx], normal)
-        story.append(Paragraph(f"<b>{row['employee_name']}</b>", normal))
+                    data[r_idx][c_idx] = Paragraph(_x(data[r_idx][c_idx]), normal)
+        story.append(Paragraph(f"<b>{_x(row['employee_name'])}</b>", normal))
         story.append(Spacer(1, 2))
         story.append(tbl)
         story.append(Spacer(1, 10))
@@ -1279,8 +1288,8 @@ def employee_payslip_pdf(db: Session, run_id: str, employee_id: str) -> tuple[by
     story = [
         Paragraph(f"SLIP GAJI &mdash; {run.year}/{run.month:02d}", title_style),
         Spacer(1, 4),
-        Paragraph(f"Nama: {employee.full_name}", normal),
-        Paragraph(f"No. Induk Karyawan: {employee.employee_no}", normal),
+        Paragraph(f"Nama: {_x(employee.full_name)}", normal),
+        Paragraph(f"No. Induk Karyawan: {_x(employee.employee_no or '')}", normal),
         Spacer(1, 10),
         tbl,
     ]

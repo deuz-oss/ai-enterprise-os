@@ -1,4 +1,6 @@
-from fastapi import APIRouter, Depends
+import secrets
+
+from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 
@@ -29,16 +31,32 @@ router = APIRouter(
 public_router = APIRouter(prefix="/integrations/google", tags=["integrations"])
 
 
+_NONCE_COOKIE = "aeos_google_oauth"
+_NONCE_PATH = "/api/v1/integrations/google"
+
+
 @router.get("/authorize", response_model=GoogleAuthorizeOut)
-def authorize(user=Depends(get_current_user)):
-    return GoogleAuthorizeOut(authorize_url=service.build_authorize_url(user))
+def authorize(response: Response, user=Depends(get_current_user)):
+    nonce = secrets.token_urlsafe(32)
+    response.set_cookie(
+        _NONCE_COOKIE,
+        nonce,
+        max_age=600,
+        path=_NONCE_PATH,
+        httponly=True,
+        samesite="lax",
+        secure=get_settings().app_env == "production",
+    )
+    return GoogleAuthorizeOut(authorize_url=service.build_authorize_url(user, nonce))
 
 
 @public_router.get("/callback")
-def callback(code: str, state: str, db: Session = Depends(get_db)):
-    service.handle_callback(db, code=code, state=state)
+def callback(code: str, state: str, request: Request, db: Session = Depends(get_db)):
+    service.handle_callback(db, code=code, state=state, nonce=request.cookies.get(_NONCE_COOKIE))
     frontend_url = get_settings().frontend_base_url
-    return RedirectResponse(url=f"{frontend_url}/leads?google_connected=1")
+    redirect = RedirectResponse(url=f"{frontend_url}/leads?google_connected=1")
+    redirect.delete_cookie(_NONCE_COOKIE, path=_NONCE_PATH)
+    return redirect
 
 
 @router.get("/status", response_model=GoogleConnectionStatusOut)

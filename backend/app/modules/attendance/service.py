@@ -12,6 +12,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.database import parse_uuid
+from app.core.export_safe import safe_csv_writer
 from app.core.pagination import paginate, search_filter
 from app.modules import audit
 from app.modules.attendance.models import (
@@ -195,7 +196,7 @@ def _records_stmt(year: int, month: int, employee_id: str | None, q: str | None 
 
 def template_csv() -> str:
     buffer = io.StringIO(newline="")
-    writer = csv.writer(buffer, delimiter=";")
+    writer = safe_csv_writer(buffer, delimiter=";")
     writer.writerow(TEMPLATE_HEADER)
     writer.writerow(["EMP-0001", "2026-08-03", "2026-08-03 07:55", "2026-08-03 17:05", 2, "hadir"])
     return buffer.getvalue()
