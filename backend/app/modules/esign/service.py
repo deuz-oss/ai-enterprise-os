@@ -318,6 +318,9 @@ def refresh_status(db: Session, request_id: UUID) -> EsignRequest:
     return _apply_status(db, esign_request, mapped, raw=provider_status.raw)
 
 
+_FINAL_STATUSES = frozenset({EsignStatus.completed, EsignStatus.declined, EsignStatus.expired})
+
+
 def _apply_status(
     db: Session,
     esign_request: EsignRequest,
@@ -325,6 +328,11 @@ def _apply_status(
     *,
     raw: dict | None,
 ) -> EsignRequest:
+    # Status akhir tidak boleh mundur/berubah: webhook yang diputar ulang
+    # atau datang terlambat (mis. "declined" setelah "completed") dulu
+    # mengubah agreement yang sudah sah ditandatangani menjadi ditolak.
+    if esign_request.status in _FINAL_STATUSES and status != esign_request.status:
+        return esign_request
     esign_request.status = status
     esign_request.detail_json = json.dumps(raw, ensure_ascii=False) if raw else None
     if status == EsignStatus.completed and not esign_request.signed_at:

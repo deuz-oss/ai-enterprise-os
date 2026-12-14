@@ -6,7 +6,9 @@ from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.core.tenancy import get_tenant
 from app.modules.rates.models import BankFeeConfig, BillingTaxConfig, BpjsConfig, Pph21Config
+from app.modules.rates.scope import owner_clause, tenant_first, visible_clause
 
 # ---------- Generic helpers ----------
 
@@ -16,8 +18,8 @@ def _get_effective(db: Session, model, effective_date: date):
     return (
         db.execute(
             select(model)
-            .where(model.effective_from <= effective_date)
-            .order_by(model.effective_from.desc())  # noqa: E501
+            .where(model.effective_from <= effective_date, visible_clause(model))
+            .order_by(model.effective_from.desc(), tenant_first(model))
         )
         .scalars()
         .first()
@@ -26,7 +28,9 @@ def _get_effective(db: Session, model, effective_date: date):
 
 def _check_duplicate(db: Session, model, effective_from: date):
     exists = (
-        db.execute(select(model).where(model.effective_from == effective_from)).scalars().first()
+        db.execute(select(model).where(model.effective_from == effective_from, owner_clause(model)))
+        .scalars()
+        .first()
     )  # noqa: E501
     if exists:
         raise HTTPException(
@@ -39,7 +43,13 @@ def _check_duplicate(db: Session, model, effective_from: date):
 
 def list_pph21_configs(db: Session) -> list[Pph21Config]:
     return list(
-        db.execute(select(Pph21Config).order_by(Pph21Config.effective_from.desc())).scalars().all()
+        db.execute(
+            select(Pph21Config)
+            .where(visible_clause(Pph21Config))
+            .order_by(Pph21Config.effective_from.desc(), tenant_first(Pph21Config))
+        )
+        .scalars()
+        .all()
     )  # noqa: E501
 
 
@@ -49,7 +59,7 @@ def get_effective_pph21(db: Session, effective_date: date) -> Pph21Config | None
 
 def create_pph21_config(db: Session, payload) -> Pph21Config:
     _check_duplicate(db, Pph21Config, payload.effective_from)
-    obj = Pph21Config(**payload.model_dump())
+    obj = Pph21Config(**payload.model_dump(), tenant_id=get_tenant())
     db.add(obj)
     db.commit()
     db.refresh(obj)
@@ -61,7 +71,13 @@ def create_pph21_config(db: Session, payload) -> Pph21Config:
 
 def list_bpjs_configs(db: Session) -> list[BpjsConfig]:
     return list(
-        db.execute(select(BpjsConfig).order_by(BpjsConfig.effective_from.desc())).scalars().all()
+        db.execute(
+            select(BpjsConfig)
+            .where(visible_clause(BpjsConfig))
+            .order_by(BpjsConfig.effective_from.desc(), tenant_first(BpjsConfig))
+        )
+        .scalars()
+        .all()
     )  # noqa: E501
 
 
@@ -71,7 +87,7 @@ def get_effective_bpjs(db: Session, effective_date: date) -> BpjsConfig | None:
 
 def create_bpjs_config(db: Session, payload) -> BpjsConfig:
     _check_duplicate(db, BpjsConfig, payload.effective_from)
-    obj = BpjsConfig(**payload.model_dump())
+    obj = BpjsConfig(**payload.model_dump(), tenant_id=get_tenant())
     db.add(obj)
     db.commit()
     db.refresh(obj)
@@ -83,7 +99,11 @@ def create_bpjs_config(db: Session, payload) -> BpjsConfig:
 
 def list_billing_configs(db: Session) -> list[BillingTaxConfig]:
     return list(
-        db.execute(select(BillingTaxConfig).order_by(BillingTaxConfig.effective_from.desc()))
+        db.execute(
+            select(BillingTaxConfig)
+            .where(visible_clause(BillingTaxConfig))
+            .order_by(BillingTaxConfig.effective_from.desc(), tenant_first(BillingTaxConfig))
+        )
         .scalars()
         .all()
     )  # noqa: E501
@@ -95,7 +115,7 @@ def get_effective_billing(db: Session, effective_date: date) -> BillingTaxConfig
 
 def create_billing_config(db: Session, payload) -> BillingTaxConfig:
     _check_duplicate(db, BillingTaxConfig, payload.effective_from)
-    obj = BillingTaxConfig(**payload.model_dump())
+    obj = BillingTaxConfig(**payload.model_dump(), tenant_id=get_tenant())
     db.add(obj)
     db.commit()
     db.refresh(obj)
@@ -106,12 +126,24 @@ def create_billing_config(db: Session, payload) -> BillingTaxConfig:
 
 
 def list_bank_fees(db: Session) -> list[BankFeeConfig]:
-    return list(db.execute(select(BankFeeConfig).order_by(BankFeeConfig.bank_name)).scalars().all())
+    return list(
+        db.execute(
+            select(BankFeeConfig)
+            .where(visible_clause(BankFeeConfig))
+            .order_by(BankFeeConfig.bank_name, tenant_first(BankFeeConfig))
+        )
+        .scalars()
+        .all()
+    )
 
 
 def upsert_bank_fee(db: Session, payload) -> BankFeeConfig:
     existing = (
-        db.execute(select(BankFeeConfig).where(BankFeeConfig.bank_name == payload.bank_name))
+        db.execute(
+            select(BankFeeConfig).where(
+                BankFeeConfig.bank_name == payload.bank_name, owner_clause(BankFeeConfig)
+            )
+        )
         .scalars()
         .first()
     )  # noqa: E501
@@ -121,7 +153,8 @@ def upsert_bank_fee(db: Session, payload) -> BankFeeConfig:
         db.commit()
         db.refresh(existing)
         return existing
-    obj = BankFeeConfig(**payload.model_dump())
+    # Baris global dengan nama sama tidak diubah: tenant mendapat override sendiri.
+    obj = BankFeeConfig(**payload.model_dump(), tenant_id=get_tenant())
     db.add(obj)
     db.commit()
     db.refresh(obj)
@@ -134,9 +167,12 @@ def get_bank_fee(db: Session, bank_name: str) -> float:
         return 0
     row = (
         db.execute(
-            select(BankFeeConfig).where(
-                func.lower(func.trim(BankFeeConfig.bank_name)) == bank_name.strip().lower()
+            select(BankFeeConfig)
+            .where(
+                func.lower(func.trim(BankFeeConfig.bank_name)) == bank_name.strip().lower(),
+                visible_clause(BankFeeConfig),
             )
+            .order_by(tenant_first(BankFeeConfig))
         )
         .scalars()
         .first()

@@ -155,12 +155,13 @@ def _get_pph21_config(db, effective_date: date | None):
     from sqlalchemy import select
 
     from app.modules.rates.models import Pph21Config
+    from app.modules.rates.scope import tenant_first, visible_clause
 
     return (
         db.execute(
             select(Pph21Config)
-            .where(Pph21Config.effective_from <= effective_date)
-            .order_by(Pph21Config.effective_from.desc())
+            .where(Pph21Config.effective_from <= effective_date, visible_clause(Pph21Config))
+            .order_by(Pph21Config.effective_from.desc(), tenant_first(Pph21Config))
         )
         .scalars()
         .first()

@@ -7,7 +7,6 @@ ditambahkan adapter API resmi bila kelak tersedia.
 
 from __future__ import annotations
 
-import csv
 import io
 from datetime import date
 
@@ -15,6 +14,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.export_safe import safe_csv_writer
 from app.modules.bpjs.engine import BpjsBreakdown, compute_contribution
 from app.modules.bpjs.schemas import BpjsRecapOut, ContributionRowOut, RecapSummaryOut
 from app.modules.hrd.models import Employee, EmployeeStatus
@@ -60,7 +60,7 @@ def contributions_csv(db: Session, year: int, month: int) -> tuple[str, str]:
     """CSV rekap iuran siap diunggah/diarsipkan."""
     recap = monthly_recap(db, year, month)
     buffer = io.StringIO(newline="")
-    writer = csv.writer(buffer, delimiter=";")
+    writer = safe_csv_writer(buffer, delimiter=";")
     writer.writerow(
         [
             "No",
@@ -133,7 +133,7 @@ def contributions_csv(db: Session, year: int, month: int) -> tuple[str, str]:
 def enrollments_csv(db: Session) -> tuple[str, str]:
     """CSV data karyawan aktif untuk pendaftaran peserta baru."""
     buffer = io.StringIO(newline="")
-    writer = csv.writer(buffer, delimiter=";")
+    writer = safe_csv_writer(buffer, delimiter=";")
     writer.writerow(
         [
             "No",

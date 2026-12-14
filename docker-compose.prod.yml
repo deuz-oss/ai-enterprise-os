@@ -48,6 +48,13 @@ services:
     env_file: .env.production
     environment:
       APP_ENV: production
+      # Backend hanya bisa dijangkau Caddy (tanpa ports). Tanpa ini uvicorn
+      # mengabaikan X-Forwarded-For, sehingga SEMUA request tampak berasal
+      # dari IP Caddy: limit login per-IP (5 gagal/5 menit) & limit lamaran
+      # job portal jadi satu ember global -- 5 login asal-asalan mengunci
+      # login semua tenant. Caddy menimpa X-Forwarded-For kiriman klien,
+      # dan uvicorn mengambil IP paling kanan di luar jaringan privat ini.
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-172.16.0.0/12,10.0.0.0/8,192.168.0.0/16}
       # Runtime memakai role terbatas aeos_app (RLS berlaku);
       # migrasi memakai role pemilik skema via ALEMBIC_DATABASE_URL.
       DATABASE_URL: postgresql+psycopg://${APP_DB_USER:-aeos_app}:${APP_DB_PASSWORD}@postgres:5432/${POSTGRES_DB}

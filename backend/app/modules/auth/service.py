@@ -1,7 +1,7 @@
 from datetime import UTC, datetime, timedelta
 
 from fastapi import HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -17,10 +17,16 @@ from app.modules.auth.schemas import UserCreate
 
 
 def _find_users_by_email_unfiltered(db: Session, email: str) -> list[User]:
-    """Cari user by email TANPA filter tenant (opsi eksekusi eksplisit)."""
+    """Cari user by email TANPA filter tenant (opsi eksekusi eksplisit).
+
+    Tidak peka huruf besar/kecil: dulu cek keunikan memakai email persis
+    seperti diketik (`Victim@x.com`) sementara yang disimpan huruf kecil,
+    sehingga admin tenant bisa membuat duplikat email akun tenant lain dan
+    login korban selamanya 409.
+    """
     stmt = (
         select(User)
-        .where(User.email == email)
+        .where(func.lower(User.email) == email.strip().lower())
         .execution_options(include_with_loader_criteria=False)
     )
     return list(db.scalars(stmt).all())
@@ -30,6 +36,27 @@ def get_by_email(db: Session, email: str) -> User | None:
     """Cek keunikan email secara global — abaikan konteks tenant."""
     users = _find_users_by_email_unfiltered(db, email)
     return users[0] if users else None
+
+
+def ensure_tenant_user(db: Session, user_id) -> None:
+    """Tolak ID akun yang bukan milik tenant aktif (422).
+
+    Model `User` tidak memakai `TenantMixin` (akun platform tanpa tenant),
+    jadi FK ke users.id (pewawancara, pemilik lead) tidak tersaring otomatis:
+    tanpa cek ini tenant bisa menunjuk akun tenant lain sebagai pewawancara
+    dan undangan interview (nama kandidat) terkirim ke luar tenant.
+    """
+    if user_id is None:
+        return
+    from app.core.database import parse_uuid
+
+    target = db.execute(
+        select(User)
+        .where(User.id == parse_uuid(str(user_id)))
+        .execution_options(include_with_loader_criteria=False)
+    ).scalar_one_or_none()
+    if target is None or target.tenant_id != get_tenant():
+        raise HTTPException(status_code=422, detail="Pengguna tidak ditemukan di tenant ini")
 
 
 def create_user(db: Session, payload: UserCreate, tenant_id=None) -> User:

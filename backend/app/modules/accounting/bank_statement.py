@@ -18,6 +18,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.core.database import parse_uuid
+from app.core.export_safe import safe_csv_writer
 from app.modules import audit
 from app.modules.accounting.models import (
     Account,
@@ -38,7 +39,7 @@ _SUGGEST_THRESHOLD = 0.75
 
 def template_csv() -> str:
     buffer = io.StringIO(newline="")
-    writer = csv.writer(buffer, delimiter=";")
+    writer = safe_csv_writer(buffer, delimiter=";")
     writer.writerow(TEMPLATE_HEADER)
     writer.writerow(["2026-08-05", "TRANSFER MASUK PT MAJU", 15000000, 0])
     writer.writerow(["2026-08-07", "PEMBAYARAN ATK SUMBER REZEKI", 0, 350000])

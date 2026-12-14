@@ -1,4 +1,3 @@
-import csv
 import io
 from datetime import UTC, date, datetime
 
@@ -8,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.core import storage
 from app.core.database import parse_uuid
+from app.core.export_safe import safe_csv_writer
 from app.modules import audit
 from app.modules.auth.models import User, UserRole
 from app.modules.ess.models import (
@@ -1078,7 +1078,7 @@ def leave_recap_csv(db: Session, year: int | None = None) -> tuple[str, str]:
         .order_by(LeaveRequest.start_date, LeaveRequest.created_at)
     ).all()
     buffer = io.StringIO(newline="")
-    writer = csv.writer(buffer, delimiter=";")
+    writer = safe_csv_writer(buffer, delimiter=";")
     writer.writerow(
         [
             "No Induk",
@@ -1132,7 +1132,7 @@ def attendance_recap_csv(
     rows = db.execute(stmt).all()
 
     buffer = io.StringIO(newline="")
-    writer = csv.writer(buffer, delimiter=";")
+    writer = safe_csv_writer(buffer, delimiter=";")
     writer.writerow(
         [
             "No Induk",
