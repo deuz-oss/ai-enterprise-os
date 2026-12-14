@@ -107,14 +107,33 @@ def execute_charge(db: Session, charge_id: UUID) -> PaymentCharge:
             )
     except (PaymentGatewayTimeout, HTTPException) as exc:
         logger.warning("Charge %s hasil tidak diketahui: %s", charge_id, type(exc).__name__)
+        # CAS dari `processing`: webhook bisa sudah menerapkan sukses/gagal
+        # selama HTTP berjalan. Menimpa `succeeded` jadi `unknown` membuat
+        # rekonsiliasi berikutnya menerapkan sukses KEDUA (saldo dobel).
+        _set_if_processing(
+            db,
+            charge_id,
+            status=ChargeStatus.unknown,
+            next_retry_at=now_utc() + UNKNOWN_RETRY,
+            failure_message=f"Hasil gateway tidak diketahui ({type(exc).__name__})",
+        )
         fresh = db.get(PaymentCharge, charge_id)
         assert fresh is not None
-        fresh.status = ChargeStatus.unknown
-        fresh.next_retry_at = now_utc() + UNKNOWN_RETRY
-        fresh.failure_message = f"Hasil gateway tidak diketahui ({type(exc).__name__})"
-        db.commit()
         return fresh
     return apply_charge_result(db, charge_id, result)
+
+
+def _set_if_processing(db: Session, charge_id: UUID, **values: object) -> bool:
+    """Ubah charge hanya bila masih `processing` (milik eksekutor ini). Commit."""
+    done = db.execute(
+        update(PaymentCharge)
+        .where(PaymentCharge.id == charge_id, PaymentCharge.status == ChargeStatus.processing)
+        .values(**values)
+        .execution_options(synchronize_session=False)
+    )
+    db.commit()
+    db.expire_all()
+    return _rowcount(done) == 1
 
 
 def apply_charge_result(db: Session, charge_id: UUID, result: ChargeResult) -> PaymentCharge:
@@ -135,10 +154,14 @@ def apply_charge_result(db: Session, charge_id: UUID, result: ChargeResult) -> P
             provider_charge_id=result.provider_charge_id,
         )
     else:
-        charge.status = ChargeStatus.processing
-        charge.provider_charge_id = charge.provider_charge_id or result.provider_charge_id
-        charge.next_retry_at = now_utc() + PENDING_RECHECK
-        db.commit()
+        # Masih diproses gateway: perpanjang tenggat cek ulang, tapi jangan
+        # menimpa status terminal yang sudah diterapkan webhook.
+        _set_if_processing(
+            db,
+            charge_id,
+            provider_charge_id=charge.provider_charge_id or result.provider_charge_id,
+            next_retry_at=now_utc() + PENDING_RECHECK,
+        )
     db.refresh(charge)
     return charge
 
