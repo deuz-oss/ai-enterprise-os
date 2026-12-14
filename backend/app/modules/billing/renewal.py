@@ -345,6 +345,10 @@ def on_charge_failure(db: Session, charge: PaymentCharge, code: str) -> None:
         mark_past_due(db, sub, reason=f"renewal_charge_failed:{code}")
         _schedule_retry(sub, charge.attempt_no)
     else:
+        # Tetap majukan nomor percobaan: tanpa ini "Perpanjang sekarang"
+        # berikutnya membuat charge dengan idempotency key yang sama dan
+        # gagal di unique constraint (500).
+        sub.renewal_attempt_count = max(sub.renewal_attempt_count or 0, charge.attempt_no)
         notify_billing_users(
             db,
             sub.tenant_id,

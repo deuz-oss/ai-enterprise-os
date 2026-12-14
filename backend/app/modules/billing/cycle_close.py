@@ -25,7 +25,7 @@ import calendar
 from datetime import UTC, date, datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.core.tenancy import get_tenant, set_tenant
@@ -83,7 +83,19 @@ def close_cycle_for_tenant(db: Session, tenant_id: UUID) -> TenantBudgetCycle | 
     previous_tenant = get_tenant()
     set_tenant(tenant_id)
     try:
-        cycle.closed_at = datetime.now(UTC)
+        # Klaim penutupan lewat CAS `closed_at IS NULL`: fungsi ini juga
+        # dipanggil safety-net di setiap request, jadi dua request paralel
+        # di pergantian bulan bisa sampai ke sini bersamaan. Tanpa klaim,
+        # keduanya membuka cycle baru dan biaya snapshot terdebit dua kali.
+        claimed = db.execute(
+            update(TenantBudgetCycle)
+            .where(TenantBudgetCycle.id == cycle.id, TenantBudgetCycle.closed_at.is_(None))
+            .values(closed_at=datetime.now(UTC))
+            .execution_options(synchronize_session=False)
+        )
+        if int(getattr(claimed, "rowcount", 0) or 0) != 1:
+            db.rollback()
+            return None
         period_end = _add_months(period_start, 1) - timedelta(days=1)
 
         new_cycle = TenantBudgetCycle(
