@@ -23,8 +23,9 @@ class Settings(BaseSettings):
 
     project_name: str = "AI Enterprise OS"
     app_env: str = "dev"
-    # internal = semua fitur aktif tanpa cek lisensi (fase internal sekarang)
-    # commercial = lisensi per bundle (PRD v2.0)
+    # internal = semua fitur aktif tanpa cek langganan (bawaan dev/test)
+    # commercial = wajib langganan Opsi G (bawaan APP_ENV=production, lihat
+    # `_billing_aktif_di_produksi`)
     app_mode: str = "internal"
     secret_key: str = DEFAULT_SECRET_KEY
     access_token_expire_minutes: int = 480
@@ -159,8 +160,8 @@ class Settings(BaseSettings):
     # sekali (gagal tertutup sampai besaran diskon diputuskan, K1). 0 =
     # tahunan tersedia tanpa diskon (pilihan sadar). Valid 0 <= x < 100.
     billing_annual_discount_percent: Decimal | None = None
-    # Flag peluncuran penegakan renewal (K18). false = renewal hanya
-    # menerbitkan invoice + notifikasi, akses tidak pernah dikunci.
+    # Flag penegakan renewal (K18). false = renewal hanya menerbitkan invoice
+    # + notifikasi, akses tidak pernah dikunci. Bawaan true di produksi.
     billing_renewal_enforcement: bool = False
     billing_renewal_grace_days: int = 0
     # Toleransi cron renewal telat sebelum guard mengunci akses.
@@ -248,6 +249,20 @@ class Settings(BaseSettings):
         if v is not None and not (Decimal(0) <= v < Decimal(1)):
             raise ValueError("BILLING_PPN_RATE adalah pecahan (mis. 0.11), 0 <= x < 1")
         return v
+
+    @model_validator(mode="after")
+    def _billing_aktif_di_produksi(self) -> "Settings":
+        """Produksi menagih secara bawaan: APP_MODE=commercial dan penegakan
+        renewal menyala kecuali env mengisinya sendiri. Dev/test tetap
+        internal. Tenant yang tidak boleh ditagih (mis. tenant milik operator)
+        diberi `billing_mode=internal` per tenant.
+        """
+        if self.app_env == "production":
+            if "app_mode" not in self.model_fields_set:
+                self.app_mode = "commercial"
+            if "billing_renewal_enforcement" not in self.model_fields_set:
+                self.billing_renewal_enforcement = True
+        return self
 
     @model_validator(mode="after")
     def _no_placeholder_secret_in_production(self) -> "Settings":
