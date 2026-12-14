@@ -180,19 +180,29 @@ kandidat (pelajaran uji 2026-09-26).
 menolak merekam bila `LIVEKIT_URL` mengarah ke LiveKit Cloud; tetap self-host.
 Konfigurasi GPU belum diuji di mesin GPU sungguhan.
 
-## 5c. Tugas terjadwal (cron, opsional)
+## 5c. Tugas terjadwal (cron)
 
 Backend sengaja tidak punya scheduler di dalam proses (keputusan Fase 28).
-Dua endpoint internal bisa dipicu cron OS; keduanya **idempoten** dan punya
-*safety-net* di dalam aplikasi, jadi cron hanya membuat waktunya lebih tepat
--- hasilnya tetap benar walau cron tidak dipasang.
+Endpoint internal di bawah dipicu cron OS; semuanya **idempoten**.
 
-| Endpoint | Jadwal saran | Isi | Safety-net bila cron tidak jalan |
+Produksi menjalankan billing secara bawaan (`APP_MODE=commercial`,
+`BILLING_RENEWAL_ENFORCEMENT=true`), sehingga cron **renewal** dan
+**auto-reload** wajib dipasang: tanpa `run-renewals`, langganan yang lewat
+masa bayar ditandai menunggak dan aksesnya terkunci tanpa pernah ditagih.
+
+| Endpoint | Jadwal saran | Isi | Bila cron tidak jalan |
 |---|---|---|---|
+| `POST /api/v1/platform/internal/run-renewals` | harian 01:00 | **wajib di produksi** -- invoice H-7, tagih metode bayar tersimpan, retry H+1/H+3/H+7 | tenant terkunci setelah masa bayar habis |
+| `POST /api/v1/platform/internal/run-auto-reload` | tiap 15 menit | **wajib di produksi** -- isi ulang saldo saat di bawah ambang & retry charge | hanya jalur reaktif saat aksi metered |
 | `POST /api/v1/platform/internal/run-cycle-charge` | harian 00:30 | tutup siklus anggaran & debit snapshot | ditutup saat request tenant berikutnya |
 | `POST /api/v1/platform/internal/run-weekly-digest` | Senin 07:00 | digest kepatuhan kontrak & BPJS ke admin/HR | dibuat saat admin/HR pertama membuka aplikasi minggu itu |
 
-Keduanya butuh JWT **platform admin**, yang kedaluwarsa setelah
+Tenant yang tidak boleh ditagih (mis. tenant milik operator sendiri) diberi
+`billing_mode=internal` lewat `PATCH /platform/tenants/{id}/billing-mode`.
+Migrasi `b2d4f6a8c0e1` sudah melakukannya untuk semua tenant lama yang belum
+berlangganan saat migrasi dijalankan.
+
+Semuanya butuh JWT **platform admin**, yang kedaluwarsa setelah
 `ACCESS_TOKEN_EXPIRE_MINUTES` (default 480) -- jangan simpan token statis di
 crontab; login di setiap eksekusi:
 
