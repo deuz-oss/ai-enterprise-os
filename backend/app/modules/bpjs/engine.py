@@ -10,7 +10,7 @@ Dasar peraturan (per 2025):
 - BPJS Ketenagakerjaan (berbasis upah, cap JP berubah tiap tahun):
   - JHT: 3,7% perusahaan + 2% karyawan
   - JP : 2% perusahaan + 1% karyawan, upah di-cap
-  - JKK: 0,24%–1,27% sesuai kelas risiko perusahaan (I–V), ditanggung perusahaan
+  - JKK: 0,24%–1,74% sesuai kelompok risiko perusahaan (I–V), ditanggung perusahaan
   - JKM: 0,3%, ditanggung perusahaan
 """
 
@@ -35,13 +35,14 @@ JP_EMPLOYEE = 0.01
 JP_SALARY_CAP = 10_547_400  # batas atas upah JP 2025; perbarui tiap tahun regulasi
 JKM_RATE = 0.003
 
-# Kelas risiko JKK (aturan Menteri Ketenagakerjaan): kategori → tarif
+# Kelompok tingkat risiko JKK (Lampiran I PP 44/2015): kategori → tarif.
+# 1 sangat rendah, 2 rendah, 3 sedang, 4 tinggi, 5 sangat tinggi.
 JKK_RATES: dict[int, float] = {
     1: 0.0024,
-    2: 0.0038,
-    3: 0.0054,
-    4: 0.0089,
-    5: 0.0127,
+    2: 0.0054,
+    3: 0.0089,
+    4: 0.0127,
+    5: 0.0174,
 }
 # Default pekerja outsourcing umumnya kategori II; override per karyawan.
 DEFAULT_JKK_CATEGORY = 2
