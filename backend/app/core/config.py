@@ -33,6 +33,26 @@ class Settings(BaseSettings):
     # Zona waktu jam kerja untuk menghitung keterlambatan clock-in terhadap
     # jam mulai shift (jam shift disimpan sebagai jam dinding lokal).
     attendance_timezone: str = "Asia/Jakarta"
+    # Anti-curang absensi mobile. Lokasi palsu (mock location yang dilaporkan
+    # HP) ditolak; perpindahan lebih cepat dari batas ini sejak absen terakhir
+    # ditandai sebagai anomali (tidak ditolak, HR yang menilai).
+    attendance_reject_mock_location: bool = True
+    attendance_max_speed_kmh: float = 250.0
+
+    # Pengenalan wajah saat clock-in. "" = nonaktif (perilaku lama).
+    # "compreface" = server CompreFace milik sendiri (self-hosted), selfie
+    # tidak dikirim ke layanan pihak ketiga. Mode "flag" hanya menandai
+    # wajah tidak cocok; "block" menolak clock-in.
+    face_recognition_provider: str = ""
+    face_recognition_url: str | None = None
+    face_recognition_api_key: str | None = None
+    face_match_threshold: float = 0.9
+    face_recognition_mode: str = "flag"
+
+    # Notifikasi push Firebase Cloud Messaging (HTTP v1). Kosong = nonaktif.
+    # FCM_SERVICE_ACCOUNT_FILE = path file JSON service account Firebase.
+    fcm_project_id: str | None = None
+    fcm_service_account_file: str | None = None
 
     admin_email: str = "admin@example.com"
     admin_password: str = DEFAULT_ADMIN_PASSWORD
@@ -213,6 +233,10 @@ class Settings(BaseSettings):
         "smtp_user",
         "smtp_password",
         "smtp_from",
+        "face_recognition_url",
+        "face_recognition_api_key",
+        "fcm_project_id",
+        "fcm_service_account_file",
         "efaktur_api_url",
         "efaktur_api_key",
         "efaktur_npkp",
@@ -349,6 +373,16 @@ class Settings(BaseSettings):
     @property
     def bank_validation_configured(self) -> bool:
         return self.bank_validation_provider in ("sandbox", "api_co_id")
+
+    @property
+    def face_recognition_enabled(self) -> bool:
+        """Pengenalan wajah aktif bila penyedia dan URL server diisi."""
+        return bool(self.face_recognition_provider and self.face_recognition_url)
+
+    @property
+    def push_enabled(self) -> bool:
+        """Push FCM aktif bila project id dan file service account diisi."""
+        return bool(self.fcm_project_id and self.fcm_service_account_file)
 
     @property
     def email_enabled(self) -> bool:

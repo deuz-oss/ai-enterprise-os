@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class NotificationOut(BaseModel):
@@ -19,3 +19,17 @@ class NotificationOut(BaseModel):
 
 class UnreadCountOut(BaseModel):
     count: int
+
+
+class DeviceTokenIn(BaseModel):
+    token: str = Field(min_length=20, max_length=512)
+    platform: str = Field(default="android", pattern="^(android|ios|web)$")
+
+
+class DeviceTokenRemoveIn(BaseModel):
+    token: str = Field(min_length=1, max_length=512)
+
+
+class PushStatusOut(BaseModel):
+    enabled: bool
+    devices: int

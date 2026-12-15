@@ -274,3 +274,15 @@ class LeaveBalanceOut(BaseModel):
     @property
     def remaining(self) -> int:
         return self.total_days - self.used_days
+
+
+class FaceStatusOut(BaseModel):
+    """Status pendaftaran wajah sendiri. consent_text = teks persetujuan yang
+    ditampilkan app sebelum mendaftar (versi current_consent_version)."""
+
+    enabled: bool
+    enrolled: bool
+    consent_at: datetime | None = None
+    consent_version: str | None = None
+    consent_text: str
+    current_consent_version: str

@@ -26,6 +26,8 @@ dependencies = [
   # Foto avatar pewawancara AI per tenant: validasi & normalisasi gambar
   # (sebelumnya hanya transitif lewat reportlab).
   "pillow>=10.1",
+  # Tanda tangan RS256 token akses Firebase Cloud Messaging (push notifikasi).
+  "cryptography>=42.0",
 ]
 
 [project.optional-dependencies]

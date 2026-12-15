@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.database import parse_uuid
 from app.modules.auth.models import User, UserRole
-from app.modules.notifications.models import Notification
+from app.modules.notifications.models import DeviceToken, Notification
 
 logger = logging.getLogger(__name__)
 
@@ -128,6 +128,101 @@ def _queue_email(db: Session, user_id, title: str, body: str | None) -> None:
     threading.Thread(target=_smtp_send, args=(msg,), daemon=True).start()
 
 
+def register_device(db: Session, user, token: str, platform: str) -> int:
+    """Simpan/segarkan token push perangkat milik user yang login."""
+    from datetime import UTC, datetime
+
+    existing = db.execute(
+        select(DeviceToken).where(DeviceToken.token == token)
+    ).scalar_one_or_none()
+    if existing is None:
+        db.add(
+            DeviceToken(tenant_id=user.tenant_id, user_id=user.id, token=token, platform=platform)
+        )
+    else:
+        # Perangkat sama dipakai akun lain (HP bergantian) -> pindah pemilik.
+        existing.user_id = user.id
+        existing.platform = platform
+        existing.last_seen_at = datetime.now(UTC)
+    db.commit()
+    return own_device_count(db, user)
+
+
+def unregister_device(db: Session, user, token: str) -> None:
+    """Hapus token push milik user ini (mis. saat logout)."""
+    row = db.execute(
+        select(DeviceToken).where(DeviceToken.token == token, DeviceToken.user_id == user.id)
+    ).scalar_one_or_none()
+    if row is not None:
+        db.delete(row)
+        db.commit()
+
+
+def own_device_count(db: Session, user) -> int:
+    return int(
+        db.execute(
+            select(func.count()).select_from(DeviceToken).where(DeviceToken.user_id == user.id)
+        ).scalar_one()
+    )
+
+
+def deliver_push(
+    tokens: list[str], title: str, body: str | None, data: dict[str, str]
+) -> list[str]:
+    """Kirim push ke tiap token; kembalikan token yang tidak berlaku lagi."""
+    from app.core import push
+
+    invalid: list[str] = []
+    for token in tokens:
+        try:
+            push.send_to_token(token, title, body, data)
+        except push.PushTokenInvalid:
+            invalid.append(token)
+        except Exception:  # noqa: BLE001 - push best-effort
+            logger.exception("Gagal mengirim push FCM")
+    return invalid
+
+
+def _push_worker(tenant_id, tokens: list[str], title: str, body: str | None, data: dict) -> None:
+    from sqlalchemy import delete
+
+    from app.core.database import SessionLocal
+    from app.core.tenancy import tenant_context
+
+    invalid = deliver_push(tokens, title, body, data)
+    if not invalid:
+        return
+    try:
+        with tenant_context(tenant_id), SessionLocal() as session:
+            session.execute(delete(DeviceToken).where(DeviceToken.token.in_(invalid)))
+            session.commit()
+    except Exception:  # noqa: BLE001 - pembersihan token best-effort
+        logger.exception("Gagal menghapus token push yang tidak berlaku")
+
+
+def _queue_push(
+    db: Session, user_id, title: str, body: str | None, category: str, entity_id
+) -> None:
+    """Antre push ke semua perangkat penerima bila FCM diatur (thread terpisah)."""
+    if not get_settings().push_enabled:
+        return
+    rows = db.execute(
+        select(DeviceToken.token, DeviceToken.tenant_id).where(
+            DeviceToken.user_id == parse_uuid(str(user_id))
+        )
+    ).all()
+    if not rows:
+        return
+    data = {"category": category}
+    if entity_id:
+        data["entity_id"] = str(entity_id)
+    threading.Thread(
+        target=_push_worker,
+        args=(rows[0].tenant_id, [r.token for r in rows], title, body, data),
+        daemon=True,
+    ).start()
+
+
 def notify(
     db: Session,
     *,
@@ -155,8 +250,12 @@ def notify(
         logger.exception("Gagal mengirim notifikasi user=%s", user_id)
         db.rollback()
         return
-    # Notifikasi in-app tersimpan → teruskan ke email bila fitur aktif.
+    # Notifikasi in-app tersimpan → teruskan ke email & push bila fitur aktif.
     _queue_email(db, user_id, title, body)
+    try:
+        _queue_push(db, user_id, title, body, category, entity_id)
+    except Exception:  # noqa: BLE001 - push tidak boleh mematahkan bisnis
+        logger.exception("Gagal mengantre push user=%s", user_id)
 
 
 def notify_hr_users(

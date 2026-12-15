@@ -117,18 +117,226 @@ def _enforce_site_radius(db: Session, employee: Employee, lat: float, lng: float
         )
 
 
-def _save_selfie(employee: Employee, direction: str, data: bytes, mime: str) -> str:
+def _validate_selfie(data: bytes, mime: str) -> None:
     if mime not in _ALLOWED_SELFIE_MIME:
         raise HTTPException(status_code=422, detail="Selfie harus JPG atau PNG")
     if len(data) == 0:
         raise HTTPException(status_code=422, detail="Selfie kosong")
     if len(data) > _MAX_SELFIE_BYTES:
         raise HTTPException(status_code=422, detail="Selfie maksimal 5 MB")
+
+
+def _save_selfie(employee: Employee, direction: str, data: bytes, mime: str) -> str:
+    _validate_selfie(data, mime)
     key = storage.new_object_key(
         f"attendance/selfies/{employee.id}", f"{direction}-{date.today().isoformat()}.jpg"
     )
     storage.put_object(key, data, mime)
     return key
+
+
+# ---------- Anti-curang absensi mobile ----------
+
+# Versi teks persetujuan wajah. Naikkan bila teks FACE_CONSENT_TEXT berubah
+# supaya bukti persetujuan merujuk teks yang benar-benar disetujui.
+FACE_CONSENT_VERSION = "2026-12"
+FACE_CONSENT_TEXT = (
+    "Saya setuju foto wajah saya diproses sebagai data biometrik untuk memastikan "
+    "absensi dilakukan oleh saya sendiri. Data wajah hanya dipakai untuk verifikasi "
+    "absensi, disimpan di server milik perusahaan (tidak dikirim ke layanan pihak "
+    "ketiga), dan dihapus bila saya menarik persetujuan atau tidak lagi bekerja. "
+    "Saya dapat menarik persetujuan kapan saja dari aplikasi; absensi tetap bisa "
+    "dilakukan dengan selfie dan GPS biasa."
+)
+
+
+def _travel_anomaly(db: Session, employee: Employee, lat: float, lng: float, now: datetime):
+    """Catatan bila jarak dari titik absen terakhir mustahil ditempuh.
+
+    Membandingkan dengan clock-in/clock-out terakhir (3 hari terakhir).
+    Perpindahan < 1 km diabaikan supaya loncatan GPS biasa tidak ditandai.
+    """
+    from datetime import timedelta
+
+    from app.core.config import get_settings
+    from app.modules.attendance.models import AttendanceRecord
+
+    rows = (
+        db.execute(
+            select(AttendanceRecord)
+            .where(
+                AttendanceRecord.employee_id == employee.id,
+                AttendanceRecord.date >= now.date() - timedelta(days=3),
+            )
+            .order_by(AttendanceRecord.date.desc())
+        )
+        .scalars()
+        .all()
+    )
+    points: list[tuple[datetime, str]] = []
+    for rec in rows:
+        if rec.clock_in and rec.clock_in_geo:
+            points.append((rec.clock_in, rec.clock_in_geo))
+        if rec.clock_out and rec.clock_out_geo:
+            points.append((rec.clock_out, rec.clock_out_geo))
+    if not points:
+        return None
+    last_time, last_geo = max(points, key=lambda p: p[0])
+    if last_time.tzinfo is None:
+        last_time = last_time.replace(tzinfo=UTC)
+    try:
+        last_lat, last_lng = (float(x) for x in last_geo.split(","))
+    except ValueError:
+        return None
+    dist_km = _distance_meters(lat, lng, last_lat, last_lng) / 1000
+    hours = (now - last_time).total_seconds() / 3600
+    if dist_km < 1 or hours <= 0:
+        return None
+    speed = dist_km / hours
+    if speed > get_settings().attendance_max_speed_kmh:
+        return f"Pindah {dist_km:.0f} km dalam {hours * 60:.0f} menit sejak absen terakhir"
+    return None
+
+
+def _face_check(db: Session, employee: Employee, data: bytes, mime: str):
+    """Verifikasi wajah bila fitur aktif dan karyawan sudah mendaftar.
+
+    Kembalikan (skor, catatan). Mode "block" menolak wajah tidak cocok;
+    server wajah yang tidak bisa dihubungi tidak pernah memblokir absensi.
+    """
+    from app.core.config import get_settings
+    from app.core.face import FaceServiceError, get_face_provider
+    from app.modules.attendance.models import FaceEnrollment
+
+    provider = get_face_provider()
+    if provider is None:
+        return None, None
+    enrolled = db.execute(
+        select(FaceEnrollment.id).where(FaceEnrollment.employee_id == employee.id)
+    ).scalar_one_or_none()
+    if enrolled is None:
+        return None, None
+    try:
+        score = provider.verify(str(employee.id), data, mime)
+    except FaceServiceError:
+        return None, "Verifikasi wajah gagal (server wajah tidak dapat dihubungi)"
+    settings = get_settings()
+    if score >= settings.face_match_threshold:
+        return score, None
+    if settings.face_recognition_mode == "block":
+        audit.log_event(
+            db,
+            action="attendance.face_mismatch_blocked",
+            entity_type="employee",
+            entity_id=employee.id,
+            detail={"score": round(score, 3)},
+        )
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "Wajah tidak cocok dengan wajah terdaftar. Ulangi dengan wajah terlihat "
+                "jelas dan cahaya cukup, atau hubungi HR."
+            ),
+        )
+    return score, f"Wajah kurang cocok (skor {score:.2f})"
+
+
+def face_status(db: Session, user) -> dict:
+    from app.core.config import get_settings
+    from app.modules.attendance.models import FaceEnrollment
+
+    employee = get_own_employee(db, user)
+    row = db.execute(
+        select(FaceEnrollment).where(FaceEnrollment.employee_id == employee.id)
+    ).scalar_one_or_none()
+    return {
+        "enabled": get_settings().face_recognition_enabled,
+        "enrolled": row is not None,
+        "consent_at": row.consent_at if row else None,
+        "consent_version": row.consent_version if row else None,
+        "consent_text": FACE_CONSENT_TEXT,
+        "current_consent_version": FACE_CONSENT_VERSION,
+    }
+
+
+def enroll_face(db: Session, user, *, photo_data: bytes, photo_mime: str, consent: bool) -> dict:
+    """Daftarkan wajah sendiri; wajib persetujuan eksplisit (UU PDP)."""
+    from app.core.face import FaceServiceError, get_face_provider
+    from app.modules.attendance.models import FaceEnrollment
+
+    provider = get_face_provider()
+    if provider is None:
+        raise HTTPException(status_code=409, detail="Pengenalan wajah belum diaktifkan perusahaan")
+    if not consent:
+        raise HTTPException(
+            status_code=422, detail="Pendaftaran wajah butuh persetujuan Anda terlebih dahulu"
+        )
+    employee = get_own_employee(db, user)
+    _validate_selfie(photo_data, photo_mime)
+    try:
+        provider.enroll(str(employee.id), photo_data, photo_mime)
+    except FaceServiceError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from None
+    key = storage.new_object_key(f"attendance/faces/{employee.id}", "acuan.jpg")
+    storage.put_object(key, photo_data, photo_mime)
+    row = db.execute(
+        select(FaceEnrollment).where(FaceEnrollment.employee_id == employee.id)
+    ).scalar_one_or_none()
+    old_key = row.reference_selfie_key if row else None
+    if row is None:
+        row = FaceEnrollment(tenant_id=employee.tenant_id, employee_id=employee.id)
+        db.add(row)
+    row.consent_at = datetime.now(UTC)
+    row.consent_version = FACE_CONSENT_VERSION
+    row.reference_selfie_key = key
+    db.commit()
+    if old_key:
+        try:
+            storage.delete_object(old_key)
+        except Exception:  # noqa: BLE001 - foto lama best-effort dihapus
+            pass
+    audit.log_event(
+        db,
+        action="attendance.face_enrolled",
+        entity_type="employee",
+        entity_id=employee.id,
+        detail={"consent_version": FACE_CONSENT_VERSION},
+    )
+    return face_status(db, user)
+
+
+def withdraw_face(db: Session, user) -> dict:
+    """Tarik persetujuan: hapus data wajah di server wajah dan foto acuan."""
+    from app.core.face import FaceServiceError, get_face_provider
+    from app.modules.attendance.models import FaceEnrollment
+
+    employee = get_own_employee(db, user)
+    row = db.execute(
+        select(FaceEnrollment).where(FaceEnrollment.employee_id == employee.id)
+    ).scalar_one_or_none()
+    if row is None:
+        return face_status(db, user)
+    provider = get_face_provider()
+    if provider is not None:
+        try:
+            provider.delete(str(employee.id))
+        except FaceServiceError as exc:
+            # Jangan anggap terhapus bila data di server wajah masih ada.
+            raise HTTPException(status_code=502, detail=str(exc)) from None
+    if row.reference_selfie_key:
+        try:
+            storage.delete_object(row.reference_selfie_key)
+        except Exception:  # noqa: BLE001
+            pass
+    db.delete(row)
+    db.commit()
+    audit.log_event(
+        db,
+        action="attendance.face_withdrawn",
+        entity_type="employee",
+        entity_id=employee.id,
+    )
+    return face_status(db, user)
 
 
 def get_today_attendance(db: Session, user):
@@ -191,6 +399,8 @@ def mobile_clock(
     photo_mime: str,
     latitude,
     longitude,
+    is_mocked: bool = False,
+    accuracy: float | None = None,
 ):
     """Clock-in/out dari app mobile dengan bukti GPS + selfie.
 
@@ -206,9 +416,36 @@ def mobile_clock(
     if direction not in ("in", "out"):
         raise HTTPException(status_code=422, detail="Arah clock harus 'in' atau 'out'")
 
+    from app.core.config import get_settings
+
     employee = get_own_employee(db, user)
     lat, lng = _valid_coord(latitude, longitude)
+    if is_mocked and get_settings().attendance_reject_mock_location:
+        audit.log_event(
+            db,
+            action="attendance.mock_location_blocked",
+            entity_type="employee",
+            entity_id=employee.id,
+            detail={"direction": direction, "geo": f"{lat},{lng}"},
+        )
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "Lokasi palsu terdeteksi. Matikan aplikasi pengubah lokasi (fake GPS) "
+                "dan opsi lokasi tiruan di HP, lalu coba lagi."
+            ),
+        )
     _enforce_site_radius(db, employee, lat, lng)
+    _validate_selfie(photo_data, photo_mime)
+    anomalies: list[str] = []
+    travel = _travel_anomaly(db, employee, lat, lng, datetime.now(UTC))
+    if travel:
+        anomalies.append(travel)
+    if accuracy is not None and accuracy > 500:
+        anomalies.append(f"Akurasi GPS rendah (±{accuracy:.0f} m)")
+    face_score, face_note = _face_check(db, employee, photo_data, photo_mime)
+    if face_note:
+        anomalies.append(face_note)
     selfie_key = _save_selfie(employee, direction, photo_data, photo_mime)
     address = reverse_geocode(lat, lng)
 
@@ -265,6 +502,15 @@ def mobile_clock(
         action = "attendance.mobile_clock_out"
         title = f"Clock-out mobile — {employee.full_name}"
 
+    if anomalies:
+        note = "; ".join(f"{'Masuk' if direction == 'in' else 'Pulang'}: {a}" for a in anomalies)
+        record.anomaly_note = "; ".join(filter(None, [record.anomaly_note, note]))[:300]
+    if face_score is not None:
+        record.face_match_score = (
+            face_score
+            if record.face_match_score is None
+            else min(record.face_match_score, face_score)
+        )
     db.commit()
     db.refresh(record)
     # Tanpa ini, Rekap Kehadiran (AttendanceSummary, dibaca /me/attendance)
@@ -278,7 +524,11 @@ def mobile_clock(
         entity_type="attendance_record",
         entity_id=record.id,
         object_key=selfie_key,
-        detail={"geo": geo, "employee": str(employee.id)},
+        detail={
+            "geo": geo,
+            "employee": str(employee.id),
+            **({"anomaly": anomalies} if anomalies else {}),
+        },
     )
     # Beri tahu HR & Ops agar anomali (jam aneh, lokasi jauh) cepat terlihat.
     try:
@@ -297,8 +547,9 @@ def mobile_clock(
             notify(
                 db,
                 user_id=sup.id,
-                title=title,
-                body=f"Pukul {now:%H:%M} · {geo}",
+                title=f"Perlu dicek: {title}" if anomalies else title,
+                body=f"Pukul {now:%H:%M} · {geo}"
+                + (f" · {'; '.join(anomalies)}" if anomalies else ""),
                 category="attendance",
                 entity_type="attendance_record",
                 entity_id=record.id,
@@ -313,6 +564,8 @@ def mobile_clock(
         "address": address,
         "status": record.status.value,
         "late_minutes": record.late_minutes or 0,
+        "anomaly": "; ".join(anomalies) or None,
+        "face_match_score": face_score,
     }
 
 

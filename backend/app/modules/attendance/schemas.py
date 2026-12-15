@@ -38,6 +38,8 @@ class AttendanceRecordOut(BaseModel):
     has_clock_out_selfie: bool = False
     overtime_hours: int
     late_minutes: int = 0
+    anomaly_note: str | None = None
+    face_match_score: float | None = None
     source: AttendanceSource
     notes: str | None
 

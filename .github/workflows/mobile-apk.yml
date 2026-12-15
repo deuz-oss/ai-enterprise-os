@@ -58,12 +58,23 @@ jobs:
           # Tes bawaan template merujuk MyApp, sedangkan root widget kita AeosMobileApp.
           rm -f test/widget_test.dart
 
-      - name: Tambah izin internet, kamera, dan lokasi
+      - name: Tambah izin internet, kamera, lokasi, dan notifikasi
         run: |
           MANIFEST=android/app/src/main/AndroidManifest.xml
-          PERMS='<uses-permission android:name="android.permission.INTERNET"/>\n    <uses-permission android:name="android.permission.CAMERA"/>\n    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>\n    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>'
+          PERMS='<uses-permission android:name="android.permission.INTERNET"/>\n    <uses-permission android:name="android.permission.CAMERA"/>\n    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>\n    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>'
           sed -i "0,/<application/s|<application|${PERMS}\n    <application|" "$MANIFEST"
           grep -n "uses-permission" "$MANIFEST"
+
+      - name: Naikkan minSdk untuk Firebase Messaging
+        run: |
+          # Plugin Firebase butuh Android 6.0 (API 23) ke atas.
+          if [ -f android/app/build.gradle.kts ]; then
+            sed -i 's/minSdk = flutter.minSdkVersion/minSdk = maxOf(flutter.minSdkVersion, 23)/' android/app/build.gradle.kts
+            grep -n "minSdk" android/app/build.gradle.kts
+          else
+            sed -i 's/minSdkVersion flutter.minSdkVersion/minSdkVersion Math.max(flutter.minSdkVersion, 23)/' android/app/build.gradle
+            grep -n "minSdk" android/app/build.gradle
+          fi
 
       - name: Install dependensi
         run: flutter pub get
@@ -74,7 +85,18 @@ jobs:
       - name: Build APK
         env:
           API_URL: ${{ inputs.api_url || 'https://example.invalid/api/v1' }}
-        run: flutter build apk --release --dart-define=AEOS_API_URL="$API_URL"
+          # Konfigurasi Firebase (push) dari Settings > Variables repo; kosong = push nonaktif.
+          FCM_API_KEY: ${{ vars.FCM_API_KEY }}
+          FCM_APP_ID: ${{ vars.FCM_APP_ID }}
+          FCM_SENDER_ID: ${{ vars.FCM_SENDER_ID }}
+          FCM_PROJECT_ID: ${{ vars.FCM_PROJECT_ID }}
+        run: >-
+          flutter build apk --release
+          --dart-define=AEOS_API_URL="$API_URL"
+          --dart-define=FCM_API_KEY="$FCM_API_KEY"
+          --dart-define=FCM_APP_ID="$FCM_APP_ID"
+          --dart-define=FCM_SENDER_ID="$FCM_SENDER_ID"
+          --dart-define=FCM_PROJECT_ID="$FCM_PROJECT_ID"
 
       - name: Ganti nama APK
         run: cp build/app/outputs/flutter-apk/app-release.apk ../aeos-mobile.apk

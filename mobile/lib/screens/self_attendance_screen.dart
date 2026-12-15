@@ -23,6 +23,134 @@ class _SelfAttendanceScreenState extends State<SelfAttendanceScreen> {
   String? _message;
   Position? _position;
   bool _isClockIn = true;
+  Map<String, dynamic>? _face;
+  bool _faceBusy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadFace();
+  }
+
+  Future<void> _loadFace() async {
+    try {
+      final data = await ApiClient.instance.get('/me/face') as Map<String, dynamic>;
+      if (mounted) setState(() => _face = data);
+    } on ApiException {
+      // Server lama / akun tanpa data karyawan: kartu wajah disembunyikan.
+    }
+  }
+
+  /// Daftar wajah: tampilkan teks persetujuan dari server dulu (UU PDP,
+  /// data biometrik), baru buka kamera bila karyawan setuju.
+  Future<void> _enrollFace() async {
+    final face = _face;
+    if (face == null) return;
+    final agreed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Persetujuan data wajah'),
+        content: SingleChildScrollView(child: Text(face['consent_text'] as String)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Tidak setuju'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Setuju'),
+          ),
+        ],
+      ),
+    );
+    if (agreed != true || !mounted) return;
+    final picked = await ImagePicker().pickImage(
+      source: ImageSource.camera,
+      preferredCameraDevice: CameraDevice.front,
+      imageQuality: 85,
+    );
+    if (picked == null || !mounted) return;
+    setState(() => _faceBusy = true);
+    try {
+      final data = await ApiClient.instance.postMultipart(
+        '/me/face',
+        [await http.MultipartFile.fromPath('file', picked.path, filename: 'wajah.jpg')],
+        fields: {'consent': 'true'},
+      ) as Map<String, dynamic>;
+      if (!mounted) return;
+      setState(() {
+        _face = data;
+        _message = 'Wajah terdaftar. Selfie absensi akan dicocokkan dengan wajah ini.';
+      });
+    } on ApiException catch (e) {
+      if (mounted) setState(() => _message = e.message);
+    } finally {
+      if (mounted) setState(() => _faceBusy = false);
+    }
+  }
+
+  Future<void> _withdrawFace() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Hapus data wajah?'),
+        content: const Text(
+          'Data wajah Anda dihapus dari server dan selfie absensi tidak lagi '
+          'dicocokkan. Absensi tetap bisa dengan selfie dan GPS.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Batal'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Hapus'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _faceBusy = true);
+    try {
+      final data = await ApiClient.instance.delete('/me/face') as Map<String, dynamic>;
+      if (!mounted) return;
+      setState(() {
+        _face = data;
+        _message = 'Data wajah sudah dihapus.';
+      });
+    } on ApiException catch (e) {
+      if (mounted) setState(() => _message = e.message);
+    } finally {
+      if (mounted) setState(() => _faceBusy = false);
+    }
+  }
+
+  Widget _faceCard(BuildContext context) {
+    final face = _face;
+    if (face == null || face['enabled'] != true) return const SizedBox.shrink();
+    final enrolled = face['enrolled'] == true;
+    return Card(
+      elevation: 0,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      child: ListTile(
+        leading: Icon(enrolled ? Icons.face_retouching_natural : Icons.face_outlined),
+        title: Text(enrolled ? 'Wajah terdaftar' : 'Daftarkan wajah'),
+        subtitle: Text(
+          enrolled
+              ? 'Selfie absensi dicocokkan dengan wajah Anda.'
+              : 'Perusahaan memakai pencocokan wajah untuk absensi.',
+        ),
+        trailing: _faceBusy
+            ? const SizedBox(
+                width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
+            : TextButton(
+                onPressed: enrolled ? _withdrawFace : _enrollFace,
+                child: Text(enrolled ? 'Hapus' : 'Daftar'),
+              ),
+      ),
+    );
+  }
 
   Future<void> _startClock({required bool clockIn}) async {
     setState(() {
@@ -48,6 +176,17 @@ class _SelfAttendanceScreenState extends State<SelfAttendanceScreen> {
       final position = await Geolocator.getCurrentPosition(
         desiredAccuracy: LocationAccuracy.high,
       );
+      if (!mounted) return;
+      // Lokasi tiruan (aplikasi fake GPS / opsi developer) langsung ditolak;
+      // server juga menolaknya bila dikirim.
+      if (position.isMocked) {
+        setState(() {
+          _step = _ClockStep.idle;
+          _message = 'Lokasi palsu terdeteksi. Matikan aplikasi pengubah '
+              'lokasi (fake GPS) lalu coba lagi.';
+        });
+        return;
+      }
       setState(() {
         _position = position;
         _step = _ClockStep.camera;
@@ -96,6 +235,8 @@ class _SelfAttendanceScreenState extends State<SelfAttendanceScreen> {
         fields: {
           'latitude': pos.latitude.toStringAsFixed(6),
           'longitude': pos.longitude.toStringAsFixed(6),
+          'is_mocked': pos.isMocked.toString(),
+          'accuracy': pos.accuracy.toStringAsFixed(1),
         },
       ) as Map<String, dynamic>;
       if (!mounted) return;
@@ -104,10 +245,12 @@ class _SelfAttendanceScreenState extends State<SelfAttendanceScreen> {
       final jam =
           '${local.hour.toString().padLeft(2, '0')}:${local.minute.toString().padLeft(2, '0')}';
       final late = (result['late_minutes'] as num?)?.toInt() ?? 0;
+      final anomaly = result['anomaly'] as String?;
       setState(() {
         _step = _ClockStep.idle;
         _message = 'Clock-$direction tercatat pukul $jam · ${result['status']}'
-            '${late > 0 ? ' ($late menit dari jam mulai shift)' : ''}';
+            '${late > 0 ? ' ($late menit dari jam mulai shift)' : ''}'
+            '${anomaly != null ? '\nDitandai untuk dicek HR: $anomaly' : ''}';
       });
     } on ApiException catch (e) {
       if (!mounted) return;
@@ -157,6 +300,7 @@ class _SelfAttendanceScreenState extends State<SelfAttendanceScreen> {
                 ),
               ),
             ),
+            _faceCard(context),
             const SizedBox(height: 16),
             FilledButton.icon(
               icon: const Icon(Icons.login),
