@@ -1,8 +1,19 @@
 import enum
-from datetime import date, datetime
+from datetime import date, datetime, time
 from uuid import UUID, uuid4
 
-from sqlalchemy import Date, DateTime, Enum, ForeignKey, Integer, String, UniqueConstraint, func
+from sqlalchemy import (
+    Boolean,
+    Date,
+    DateTime,
+    Enum,
+    ForeignKey,
+    Integer,
+    String,
+    Time,
+    UniqueConstraint,
+    func,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -63,6 +74,9 @@ class AttendanceRecord(TenantMixin, Base):
     clock_in_selfie_key: Mapped[str | None] = mapped_column(String(500), default=None)
     clock_out_selfie_key: Mapped[str | None] = mapped_column(String(500), default=None)
     overtime_hours: Mapped[int] = mapped_column(Integer, default=0)
+    # Menit terlambat dari jam mulai shift (dihitung otomatis saat clock-in
+    # mobile/web bila karyawan punya shift hari itu). 0 = tepat waktu / tanpa shift.
+    late_minutes: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     source: Mapped[AttendanceSource] = mapped_column(
         Enum(AttendanceSource, native_enum=False, length=50),
         default=AttendanceSource.manual,
@@ -79,3 +93,47 @@ class AttendanceRecord(TenantMixin, Base):
     @property
     def has_clock_out_selfie(self) -> bool:
         return self.clock_out_selfie_key is not None
+
+
+class Shift(TenantMixin, Base):
+    """Definisi shift kerja (mis. Pagi 07:00-15:00, Malam 23:00-07:00).
+
+    `grace_minutes` = toleransi: clock-in sampai mulai + toleransi masih
+    tercatat hadir; lewat dari itu status menjadi `terlambat`. Shift yang
+    melewati tengah malam ditandai otomatis dari end_time < start_time.
+    """
+
+    __tablename__ = "shifts"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    name: Mapped[str] = mapped_column(String(100))
+    start_time: Mapped[time] = mapped_column(Time)
+    end_time: Mapped[time] = mapped_column(Time)
+    grace_minutes: Mapped[int] = mapped_column(Integer, default=0)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    @property
+    def crosses_midnight(self) -> bool:
+        return self.end_time <= self.start_time
+
+
+class ShiftAssignment(TenantMixin, Base):
+    """Jadwal shift per karyawan per tanggal (roster). Satu baris per hari.
+
+    Shift bergilir dibuat dengan pola berulang (mis. Pagi, Pagi, Malam, Libur)
+    lewat `attendance/shifts.py::generate_roster`. `shift_id` kosong = libur.
+    Tanpa baris di sini, jam shift default karyawan (`employees.shift_start_time`)
+    tetap dipakai -- perilaku lama tidak berubah.
+    """
+
+    __tablename__ = "shift_assignments"
+    __table_args__ = (UniqueConstraint("employee_id", "date", name="uq_shift_assignment_day"),)
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    employee_id: Mapped[UUID] = mapped_column(ForeignKey("employees.id"), index=True)
+    date: Mapped[date] = mapped_column(Date, index=True)
+    shift_id: Mapped[UUID | None] = mapped_column(ForeignKey("shifts.id"), default=None)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    shift = relationship("Shift", lazy="selectin")

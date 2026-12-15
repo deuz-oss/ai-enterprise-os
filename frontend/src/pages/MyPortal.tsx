@@ -137,6 +137,17 @@ interface TodayAttendance {
   clock_out_address: string | null;
   has_clock_in_selfie: boolean;
   has_clock_out_selfie: boolean;
+  late_minutes?: number;
+}
+
+/** Satu hari jadwal shift sendiri (GET /me/shift-schedule). */
+interface ShiftDay {
+  date: string;
+  shift_name: string | null;
+  start_time: string | null;
+  end_time: string | null;
+  grace_minutes: number;
+  source: "jadwal" | "default" | "libur" | "kosong";
 }
 
 interface WeekDay {
@@ -397,6 +408,13 @@ function AbsensiPage({
   const [weekStart, setWeekStart] = useState(() => mondayOf(new Date()));
   const [elapsed, setElapsed] = useState(0);
 
+  // Shift hari ini: jadwal bergilir bila ada, kalau tidak jam shift default.
+  const { data: shiftToday } = useQuery({
+    queryKey: ["me-shift-today"],
+    queryFn: () => api.get<ShiftDay[]>("/me/shift-schedule?days=1"),
+    select: (rows) => rows[0],
+  });
+
   const { data: week } = useQuery({
     queryKey: ["me-attendance-week", toDateParam(weekStart)],
     queryFn: () =>
@@ -465,10 +483,17 @@ function AbsensiPage({
 
       <div className="card flex flex-col items-center gap-4 py-8 text-center">
         <p className="text-sm" style={{ color: "var(--text-muted)" }}>
-          {profile.shift_start_time && profile.shift_end_time
-            ? `Shift: ${profile.shift_start_time.slice(0, 5)} - ${profile.shift_end_time.slice(0, 5)}`
-            : "Shift belum diatur HR"}
+          {shiftToday?.shift_name && shiftToday.start_time && shiftToday.end_time
+            ? `Shift ${shiftToday.source === "jadwal" ? `${shiftToday.shift_name}: ` : ""}${shiftToday.start_time.slice(0, 5)} - ${shiftToday.end_time.slice(0, 5)}`
+            : shiftToday?.source === "libur"
+              ? "Hari ini jadwal libur"
+              : profile.shift_start_time && profile.shift_end_time
+                ? `Shift: ${profile.shift_start_time.slice(0, 5)} - ${profile.shift_end_time.slice(0, 5)}`
+                : "Shift belum diatur HR"}
         </p>
+        {attendanceToday?.late_minutes ? (
+          <span className="pill p-red text-xs">Terlambat {attendanceToday.late_minutes} menit</span>
+        ) : null}
 
         <div
           className="flex h-48 w-48 flex-col items-center justify-center gap-3 rounded-full"

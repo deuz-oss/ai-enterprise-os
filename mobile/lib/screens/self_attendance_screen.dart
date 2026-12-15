@@ -99,10 +99,15 @@ class _SelfAttendanceScreenState extends State<SelfAttendanceScreen> {
         },
       ) as Map<String, dynamic>;
       if (!mounted) return;
+      // Jam ditampilkan dalam zona waktu perangkat (respons server UTC).
+      final local = DateTime.parse(result['time'].toString()).toLocal();
+      final jam =
+          '${local.hour.toString().padLeft(2, '0')}:${local.minute.toString().padLeft(2, '0')}';
+      final late = (result['late_minutes'] as num?)?.toInt() ?? 0;
       setState(() {
         _step = _ClockStep.idle;
-        _message =
-            'Clock-$direction tercatat pukul ${result['time'].toString().substring(11, 16)} · ${result['status']}';
+        _message = 'Clock-$direction tercatat pukul $jam · ${result['status']}'
+            '${late > 0 ? ' ($late menit dari jam mulai shift)' : ''}';
       });
     } on ApiException catch (e) {
       if (!mounted) return;

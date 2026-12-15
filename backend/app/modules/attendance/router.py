@@ -1,3 +1,5 @@
+from datetime import date
+
 from fastapi import APIRouter, Depends, Query, Response, UploadFile
 from sqlalchemy.orm import Session
 
@@ -6,7 +8,16 @@ from app.core.pagination import SEARCH_MAX_LEN, set_total
 from app.core.permissions import ATTENDANCE_ROLES, ATTENDANCE_SELFIE_ROLES
 from app.core.security import get_current_user, require_roles
 from app.modules.attendance import service
-from app.modules.attendance.schemas import AttendanceRecordIn, AttendanceRecordOut
+from app.modules.attendance import shifts as shift_service
+from app.modules.attendance.schemas import (
+    AttendanceRecordIn,
+    AttendanceRecordOut,
+    RosterGenerateIn,
+    ShiftAssignmentOut,
+    ShiftIn,
+    ShiftOut,
+    ShiftUpdate,
+)
 
 ATTENDANCE_MONTH_LIMIT = 20_000
 
@@ -149,3 +160,74 @@ def selfie_download_url(
         detail={"which": which, "by": getattr(user, "email", "?")},
     )
     return {"url": storage.presigned_get_url(key)}
+
+
+# ---------- Shift & jadwal bergilir (roster) ----------
+
+
+@router.get("/shifts", response_model=list[ShiftOut])
+def list_shifts(
+    include_inactive: bool = Query(False),
+    db: Session = Depends(get_db),
+    _user=Depends(get_current_user),
+    _role=Depends(require_roles(*ATTENDANCE_ROLES)),
+):
+    return shift_service.list_shifts(db, include_inactive=include_inactive)
+
+
+@router.post("/shifts", response_model=ShiftOut, status_code=201)
+def create_shift(
+    payload: ShiftIn,
+    db: Session = Depends(get_db),
+    _user=Depends(get_current_user),
+    _role=Depends(require_roles(*ATTENDANCE_ROLES)),
+):
+    return shift_service.create_shift(db, payload)
+
+
+@router.patch("/shifts/{shift_id}", response_model=ShiftOut)
+def update_shift(
+    shift_id: str,
+    payload: ShiftUpdate,
+    db: Session = Depends(get_db),
+    _user=Depends(get_current_user),
+    _role=Depends(require_roles(*ATTENDANCE_ROLES)),
+):
+    """Ubah atau nonaktifkan (`is_active=false`) shift. Jadwal lama tetap utuh."""
+    return shift_service.update_shift(db, shift_id, payload)
+
+
+@router.post("/roster/generate", response_model=dict)
+def generate_roster(
+    payload: RosterGenerateIn,
+    db: Session = Depends(get_db),
+    _user=Depends(get_current_user),
+    _role=Depends(require_roles(*ATTENDANCE_ROLES)),
+):
+    """Isi jadwal shift bergilir dari pola berulang (menimpa rentang yang sama)."""
+    return {"written": shift_service.generate_roster(db, payload)}
+
+
+@router.get("/roster", response_model=list[ShiftAssignmentOut])
+def list_roster(
+    start_date: date = Query(...),
+    end_date: date = Query(...),
+    employee_id: str | None = Query(None),
+    db: Session = Depends(get_db),
+    _user=Depends(get_current_user),
+    _role=Depends(require_roles(*ATTENDANCE_ROLES)),
+):
+    return shift_service.list_roster(db, start_date, end_date, employee_id)
+
+
+@router.delete("/roster/{employee_id}", response_model=dict)
+def clear_roster(
+    employee_id: str,
+    start_date: date = Query(...),
+    end_date: date = Query(...),
+    db: Session = Depends(get_db),
+    _user=Depends(get_current_user),
+    _role=Depends(require_roles(*ATTENDANCE_ROLES)),
+):
+    """Hapus jadwal satu karyawan di rentang tanggal (kembali ke jam shift default)."""
+    return {"deleted": shift_service.clear_roster(db, employee_id, start_date, end_date)}
