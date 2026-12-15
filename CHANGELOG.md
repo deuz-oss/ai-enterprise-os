@@ -6,6 +6,12 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/id/1.1.0/).
 
 ## [Unreleased]
 
+### Added — Unduh PDF slip gaji oleh karyawan sendiri
+
+- `GET /me/payslips/{id}/pdf`: karyawan mengunduh PDF slip gajinya sendiri (mesin PDF yang sama dengan `/payroll/runs/{run}/employees/{emp}/payslip/pdf`). Hanya slip dari run **final**; slip karyawan lain, run draft, atau id tidak valid dijawab 404 yang sama.
+- Portal Saya (web): kolom "Slip PDF" dengan tombol Unduh PDF di Riwayat Slip Gaji.
+- App mobile (tab Portal): ketuk slip untuk mengunduh dan membuka PDF (dependensi baru `path_provider`, `open_filex`).
+
 ### Added — Audit 2026-11-11 Phase 3-6 (lanjutan): pencarian server, aksi massal, Payroll mobile, wallet Decimal, Xendit, AI gaji & absensi
 
 Sumber: `docs/design/FULL_AUDIT-2026-11-11.md` §8, §10, C10, Top-20 #8, §15 #3 dan #4.

@@ -1,6 +1,6 @@
 from datetime import date
 
-from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -67,6 +67,21 @@ def my_document_download_url(
 @router.get("/payslips", response_model=list[MyPayslipOut])
 def my_payslips(current_user=Depends(get_current_user), db: Session = Depends(get_db)):
     return service.list_payslips(db, current_user)
+
+
+@router.get("/payslips/{payslip_id}/pdf")
+def my_payslip_pdf(
+    payslip_id: str,
+    current_user=Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Unduh PDF slip gaji sendiri (hanya run final), untuk web Portal Saya dan app HP."""
+    content, filename = service.own_payslip_pdf(db, current_user, payslip_id)
+    return Response(
+        content=content,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @router.get("/attendance", response_model=list[MyAttendanceOut])

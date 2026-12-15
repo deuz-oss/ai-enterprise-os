@@ -107,6 +107,26 @@ class ApiClient {
   Future<dynamic> patch(String path, Map<String, dynamic> body) =>
       _send(() => _http.patch(_uri(path), headers: _headers(), body: jsonEncode(body)));
 
+  /// GET biner (mis. PDF slip gaji). Error dibaca dari `detail` JSON bila ada.
+  Future<List<int>> getBytes(String path) async {
+    http.Response resp;
+    try {
+      resp = await _http.get(_uri(path), headers: _headers());
+    } catch (_) {
+      throw ApiException('Tidak dapat terhubung ke server ($_baseUrl)');
+    }
+    if (resp.statusCode >= 400) {
+      String detail = resp.reasonPhrase ?? 'Terjadi kesalahan';
+      try {
+        final body = jsonDecode(utf8.decode(resp.bodyBytes));
+        if (body is Map && body['detail'] != null) detail = body['detail'].toString();
+      } catch (_) {}
+      if (resp.statusCode == 401) await clearSession();
+      throw ApiException(detail, statusCode: resp.statusCode);
+    }
+    return resp.bodyBytes;
+  }
+
   /// POST multipart (unggah file + field), mis. absensi GPS+selfie.
   Future<dynamic> postMultipart(
     String path,

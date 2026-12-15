@@ -862,3 +862,47 @@ def test_my_attendance_visible_and_isolated(client):
     assert len(mine) == 1
     assert mine[0]["present_days"] == 21
     assert mine[0]["client_approved"] is False
+
+
+# ---------- Unduh PDF slip gaji sendiri ----------
+
+
+def test_unduh_pdf_slip_sendiri_hanya_run_final(client):
+    admin = _auth_header(client)
+    emp = client.post(
+        "/api/v1/employees",
+        headers=admin,
+        json={"full_name": "Karyawan PDF", "base_salary": 5_500_000},
+    ).json()
+    lain = client.post(
+        "/api/v1/employees",
+        headers=admin,
+        json={"full_name": "Karyawan Lain", "base_salary": 7_000_000},
+    ).json()
+    headers = _create_karyawan(client)
+    _link_employee(client, emp["id"])
+
+    run = client.post("/api/v1/payroll/runs", headers=admin, json={"year": 2026, "month": 8}).json()
+    slips = client.post(f"/api/v1/payroll/runs/{run['id']}/generate", headers=admin, json={})
+    assert slips.status_code == 201, slips.text
+    slip_saya = next(s for s in slips.json() if s["employee_id"] == emp["id"])
+    slip_lain = next(s for s in slips.json() if s["employee_id"] == lain["id"])
+
+    # Run masih draft → PDF belum boleh diunduh.
+    draft = client.get(f"/api/v1/me/payslips/{slip_saya['id']}/pdf", headers=headers)
+    assert draft.status_code == 404
+
+    final = client.post(f"/api/v1/payroll/runs/{run['id']}/finalize", headers=admin)
+    assert final.status_code == 200, final.text
+
+    resp = client.get(f"/api/v1/me/payslips/{slip_saya['id']}/pdf", headers=headers)
+    assert resp.status_code == 200, resp.text
+    assert resp.headers["content-type"] == "application/pdf"
+    assert resp.content.startswith(b"%PDF")
+    assert "attachment" in resp.headers["content-disposition"]
+
+    # Slip karyawan lain dan id ngawur → 404 yang sama.
+    assert (
+        client.get(f"/api/v1/me/payslips/{slip_lain['id']}/pdf", headers=headers).status_code == 404
+    )
+    assert client.get("/api/v1/me/payslips/bukan-uuid/pdf", headers=headers).status_code == 404
