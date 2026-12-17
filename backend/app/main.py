@@ -99,6 +99,7 @@ def create_app() -> FastAPI:
     from app.modules.integrations.router import public_router as google_integration_public_router
     from app.modules.integrations.router import router as google_integration_router
     from app.modules.job_portal.router import router as job_portal_router
+    from app.modules.kpi.router import router as kpi_router
     from app.modules.notifications.router import router as notifications_router
     from app.modules.pages import router as pages_router
     from app.modules.payroll.router import public_router as payroll_public_router
@@ -180,6 +181,11 @@ def create_app() -> FastAPI:
     )
     app.include_router(
         recruitment_router,
+        prefix="/api/v1",
+        dependencies=[Depends(require_active_subscription())],
+    )
+    app.include_router(
+        kpi_router,
         prefix="/api/v1",
         dependencies=[Depends(require_active_subscription())],
     )

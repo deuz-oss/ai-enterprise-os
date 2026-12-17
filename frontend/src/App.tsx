@@ -43,6 +43,7 @@ const SandboxPaymentMethodAuthorize = lazyPage(() =>
   import("./pages/SandboxBilling").then((m) => ({ default: m.SandboxPaymentMethodAuthorize }))
 );
 const Blacklist = lazyPage(() => import("./pages/Blacklist"));
+const Kpi = lazyPage(() => import("./pages/Kpi"));
 const Clients = lazyPage(() => import("./pages/Clients"));
 const ClientDetail = lazyPage(() => import("./pages/ClientDetail"));
 const Dashboard = lazyPage(() => import("./pages/Dashboard"));
@@ -123,6 +124,7 @@ export default function App() {
             <Route path="/talent-pool/:id" element={<TalentPoolDetail />} />
             <Route path="/ai-interview" element={<AIInterview />} />
             <Route path="/blacklist" element={<Blacklist />} />
+            <Route path="/kpi" element={<Kpi />} />
             <Route path="/pages" element={<Pages />} />
             <Route path="/pages/:id" element={<Pages />} />
             <Route path="/employees" element={<Employees />} />
