@@ -37,4 +37,7 @@ flutter build appbundle      # untuk Play Store
 
 - Token JWT disimpan via `shared_preferences` — untuk produksi pertimbangkan
   migrasi ke `flutter_secure_storage` (Keychain/Keystore).
+- Notifikasi push aktif bila build diberi `--dart-define=FCM_API_KEY=… FCM_APP_ID=… FCM_SENDER_ID=… FCM_PROJECT_ID=…`
+  (tanpa itu push diam saja). Pengenalan wajah dan push perlu disiapkan dulu,
+  lihat `docs/absensi-wajah-push.md`.
 - URL API juga bisa dibake saat build: `flutter build apk --dart-define=AEOS_API_URL=https://api.example.com/api/v1`.

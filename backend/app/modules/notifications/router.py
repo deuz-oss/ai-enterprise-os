@@ -1,10 +1,17 @@
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.security import get_current_user, require_tenant_user
 from app.modules.notifications import service
-from app.modules.notifications.schemas import NotificationOut, UnreadCountOut
+from app.modules.notifications.schemas import (
+    DeviceTokenIn,
+    DeviceTokenRemoveIn,
+    NotificationOut,
+    PushStatusOut,
+    UnreadCountOut,
+)
 
 # Notifikasi in-app milik akun yang sedang login (pola sama dengan /me/*).
 router = APIRouter(
@@ -50,3 +57,36 @@ def mark_read(
     db: Session = Depends(get_db),
 ):
     return service.mark_read(db, current_user, notification_id)
+
+
+# ---------- Push notifikasi (token perangkat FCM) ----------
+
+
+@router.get("/push", response_model=PushStatusOut)
+def push_status(current_user=Depends(get_current_user), db: Session = Depends(get_db)):
+    """Status push: aktif di server atau belum, dan jumlah perangkat terdaftar."""
+    return PushStatusOut(
+        enabled=get_settings().push_enabled,
+        devices=service.own_device_count(db, current_user),
+    )
+
+
+@router.post("/devices", response_model=PushStatusOut)
+def register_device(
+    payload: DeviceTokenIn,
+    current_user=Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """App mobile mendaftarkan token FCM-nya setelah login."""
+    count = service.register_device(db, current_user, payload.token, payload.platform)
+    return PushStatusOut(enabled=get_settings().push_enabled, devices=count)
+
+
+@router.post("/devices/remove", status_code=204)
+def remove_device(
+    payload: DeviceTokenRemoveIn,
+    current_user=Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Lepas token perangkat (mis. saat logout) supaya push berhenti."""
+    service.unregister_device(db, current_user, payload.token)

@@ -9,6 +9,7 @@ from app.modules.ess import service
 from app.modules.ess.schemas import (
     AttendanceCorrectionCreate,
     AttendanceCorrectionOut,
+    FaceStatusOut,
     LeaveBalanceOut,
     LeaveCreate,
     LeaveOut,
@@ -89,6 +90,36 @@ def my_attendance_today(current_user=Depends(get_current_user), db: Session = De
     return MyAttendanceTodayOut.from_record(record) if record else None
 
 
+@router.get("/face", response_model=FaceStatusOut)
+def my_face_status(current_user=Depends(get_current_user), db: Session = Depends(get_db)):
+    """Status pendaftaran wajah sendiri + teks persetujuan yang berlaku."""
+    return service.face_status(db, current_user)
+
+
+@router.post("/face", response_model=FaceStatusOut)
+async def my_face_enroll(
+    file: UploadFile = File(...),
+    consent: bool = Form(False),
+    current_user=Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Daftarkan wajah untuk verifikasi absensi (wajib consent=true)."""
+    data = await file.read()
+    return service.enroll_face(
+        db,
+        current_user,
+        photo_data=data,
+        photo_mime=(file.content_type or "").lower(),
+        consent=consent,
+    )
+
+
+@router.delete("/face", response_model=FaceStatusOut)
+def my_face_withdraw(current_user=Depends(get_current_user), db: Session = Depends(get_db)):
+    """Tarik persetujuan dan hapus data wajah sendiri."""
+    return service.withdraw_face(db, current_user)
+
+
 @router.get("/attendance/week", response_model=list[MyAttendanceWeekDayOut])
 def my_attendance_week(
     start_date: date | None = Query(None),
@@ -114,10 +145,15 @@ async def mobile_clock_in(
     file: UploadFile = File(...),
     latitude: float = Form(...),
     longitude: float = Form(...),
+    is_mocked: bool = Form(False),
+    accuracy: float | None = Form(None),
     current_user=Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Clock-in dari app mobile: wajib selfie + koordinat GPS."""
+    """Clock-in dari app mobile: wajib selfie + koordinat GPS.
+
+    `is_mocked` dan `accuracy` dikirim app dari GPS HP (deteksi lokasi palsu).
+    """
     data = await file.read()
     return service.mobile_clock(
         db,
@@ -127,6 +163,8 @@ async def mobile_clock_in(
         photo_mime=(file.content_type or "").lower(),
         latitude=latitude,
         longitude=longitude,
+        is_mocked=is_mocked,
+        accuracy=accuracy,
     )
 
 
@@ -135,10 +173,15 @@ async def mobile_clock_out(
     file: UploadFile = File(...),
     latitude: float = Form(...),
     longitude: float = Form(...),
+    is_mocked: bool = Form(False),
+    accuracy: float | None = Form(None),
     current_user=Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Clock-out dari app mobile: wajib selfie + koordinat GPS."""
+    """Clock-out dari app mobile: wajib selfie + koordinat GPS.
+
+    `is_mocked` dan `accuracy` dikirim app dari GPS HP (deteksi lokasi palsu).
+    """
     data = await file.read()
     return service.mobile_clock(
         db,
@@ -148,6 +191,8 @@ async def mobile_clock_out(
         photo_mime=(file.content_type or "").lower(),
         latitude=latitude,
         longitude=longitude,
+        is_mocked=is_mocked,
+        accuracy=accuracy,
     )
 
 

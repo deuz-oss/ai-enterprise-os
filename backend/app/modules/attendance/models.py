@@ -7,6 +7,7 @@ from sqlalchemy import (
     Date,
     DateTime,
     Enum,
+    Float,
     ForeignKey,
     Integer,
     String,
@@ -77,6 +78,11 @@ class AttendanceRecord(TenantMixin, Base):
     # Menit terlambat dari jam mulai shift (dihitung otomatis saat clock-in
     # mobile/web bila karyawan punya shift hari itu). 0 = tepat waktu / tanpa shift.
     late_minutes: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    # Anti-curang (absensi mobile): catatan anomali untuk ditinjau HR, mis.
+    # perpindahan terlalu cepat atau wajah tidak cocok; skor kemiripan wajah
+    # 0..1 bila pengenalan wajah aktif. Kosong = tidak ada temuan.
+    anomaly_note: Mapped[str | None] = mapped_column(String(300), default=None)
+    face_match_score: Mapped[float | None] = mapped_column(Float, default=None)
     source: Mapped[AttendanceSource] = mapped_column(
         Enum(AttendanceSource, native_enum=False, length=50),
         default=AttendanceSource.manual,
@@ -137,3 +143,23 @@ class ShiftAssignment(TenantMixin, Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     shift = relationship("Shift", lazy="selectin")
+
+
+class FaceEnrollment(TenantMixin, Base):
+    """Pendaftaran wajah karyawan untuk verifikasi clock-in.
+
+    Data wajahnya sendiri disimpan di server pengenalan wajah (self-hosted);
+    di sini hanya bukti persetujuan (UU PDP: data biometrik = data pribadi
+    spesifik, wajib persetujuan eksplisit) dan foto acuan. Dihapus saat
+    karyawan menarik persetujuan.
+    """
+
+    __tablename__ = "face_enrollments"
+    __table_args__ = (UniqueConstraint("tenant_id", "employee_id", name="uq_face_enrollment_emp"),)
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    employee_id: Mapped[UUID] = mapped_column(ForeignKey("employees.id"), index=True)
+    consent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    consent_version: Mapped[str] = mapped_column(String(20))
+    reference_selfie_key: Mapped[str | None] = mapped_column(String(500), default=None)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

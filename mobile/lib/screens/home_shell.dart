@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../api/api_client.dart';
 import '../models/models.dart';
+import '../push/push_service.dart';
 import 'attendance_tab.dart';
 import 'chat_tab.dart';
 import 'contracts_tab.dart';
@@ -59,6 +60,7 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   Future<void> _logout() async {
+    await PushService.instance.unregister();
     await ApiClient.instance.clearSession();
     if (!mounted) return;
     Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => const LoginScreen()));

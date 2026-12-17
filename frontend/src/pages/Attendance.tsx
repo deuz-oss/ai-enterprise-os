@@ -28,6 +28,8 @@ interface DailyRecord {
   has_clock_out_selfie: boolean;
   overtime_hours: number;
   late_minutes?: number;
+  anomaly_note?: string | null;
+  face_match_score?: number | null;
   source: string;
   notes: string | null;
 }
@@ -239,9 +241,16 @@ export default function Attendance() {
       key: "status",
       header: "Status",
       cell: (r) => (
-        <span className="pill p-gray">
-          {STATUS_LABELS[r.status] ?? r.status}
-          {r.late_minutes ? ` · ${r.late_minutes} mnt` : ""}
+        <span className="inline-flex flex-wrap items-center gap-1">
+          <span className="pill p-gray">
+            {STATUS_LABELS[r.status] ?? r.status}
+            {r.late_minutes ? ` · ${r.late_minutes} mnt` : ""}
+          </span>
+          {r.anomaly_note && (
+            <span className="pill p-red" title={r.anomaly_note}>
+              Perlu dicek
+            </span>
+          )}
         </span>
       ),
       sortValue: (r) => r.status,

@@ -6,6 +6,14 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/id/1.1.0/).
 
 ## [Unreleased]
 
+### Added — Absensi mobile anti-curang, pengenalan wajah, notifikasi push
+
+- Lokasi palsu: app Android mengirim `is_mocked` dan `accuracy`; clock-in/out dengan mock location ditolak (setelan `ATTENDANCE_REJECT_MOCK_LOCATION`, bawaan aktif) dan dicatat di audit. Perpindahan mustahil sejak absen terakhir (`ATTENDANCE_MAX_SPEED_KMH`, bawaan 250) dan akurasi GPS rendah ditandai di kolom baru `attendance_records.anomaly_note`, notifikasi HR/Ops "Perlu dicek", dan label di halaman Absensi.
+- Pengenalan wajah (opsional, self-hosted CompreFace): `GET/POST/DELETE /me/face` untuk status, daftar dengan persetujuan eksplisit (UU PDP) dan tarik persetujuan; tabel `face_enrollments` menyimpan waktu dan versi persetujuan. Clock-in/out karyawan terdaftar dicocokkan; mode `flag` menandai, mode `block` menolak. Kolom baru `attendance_records.face_match_score`.
+- Notifikasi push FCM HTTP v1: tabel `device_tokens`, `GET /me/notifications/push`, `POST /me/notifications/devices`, `POST /me/notifications/devices/remove`; setiap notifikasi in-app ikut dikirim sebagai push bila `FCM_PROJECT_ID` dan `FCM_SERVICE_ACCOUNT_FILE` diisi. Dependensi baru `cryptography` (tanda tangan token Firebase).
+- App Android: kartu "Daftarkan wajah" dengan dialog persetujuan di Absensi Saya, pendaftaran token push setelah login (aktif bila dart-define `FCM_*` diisi), workflow APK menambah izin notifikasi dan minSdk 23.
+- Migrasi `d4f6a8c0e2b3` (+ RLS). Panduan penyiapan: `docs/absensi-wajah-push.md`.
+
 ### Added — Shift bergilir dan terlambat otomatis
 
 - Tabel baru `shifts` (nama, jam mulai/selesai, toleransi terlambat) dan `shift_assignments` (jadwal per karyawan per tanggal; `shift_id` kosong = libur). Migrasi `c3e5a7b9d1f2` (+ RLS).

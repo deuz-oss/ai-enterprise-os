@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../api/api_client.dart';
+import '../push/push_service.dart';
 import 'home_shell.dart';
 
 /// Layar login staff internal. JWT disimpan lokal; URL API bisa diubah
@@ -44,6 +45,7 @@ class _LoginScreenState extends State<LoginScreen> {
       final token = data['access_token'] as String;
       final user = (data['user'] ?? {}) as Map<String, dynamic>;
       await ApiClient.instance.saveSession(token, user);
+      PushService.instance.registerCurrentUser();
       if (!mounted) return;
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(builder: (_) => const HomeShell()),
