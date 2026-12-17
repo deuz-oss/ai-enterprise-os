@@ -36,6 +36,7 @@ import {
   Shield,
   Sparkles,
   Sun,
+  Target,
   UserCircle,
   UserCog,
   UserX,
@@ -124,6 +125,9 @@ const NAV_ITEMS: NavItem[] = [
     bundle: "workforce",
   },
   { to: "/chat", label: "Chat" },
+  // KPI & Sasaran terbuka untuk semua staf internal; hak per langkah diatur
+  // backend (head, koordinator, direksi, PIC).
+  { to: "/kpi", label: "KPI & Sasaran" },
   // Payroll sengaja di Workforce, bukan Finance & Accounting -- keputusan
   // desain Fase 28 (docs/design/design.md §7), beda dari pengelompokan
   // Opsi F lama yang menyatukan payroll dengan Revenue Cloud.
@@ -180,6 +184,7 @@ const PAGE_EMOJI: Record<string, string> = {
   "/employees": "💼",
   "/attendance": "📅",
   "/chat": "💬",
+  "/kpi": "📈",
   "/payment-requests": "🧾",
   "/payroll": "💼",
   "/portal-saya": "🙋",
@@ -211,6 +216,7 @@ const PAGE_ICON: Record<string, LucideIcon> = {
   "/employees": IdCard,
   "/attendance": Calendar,
   "/chat": MessageCircle,
+  "/kpi": Target,
   "/payment-requests": ClipboardList,
   "/payroll": Wallet,
   "/portal-saya": UserCircle,

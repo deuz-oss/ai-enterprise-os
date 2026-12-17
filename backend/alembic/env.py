@@ -22,6 +22,7 @@ import app.modules.ess.models  # noqa: F401
 import app.modules.finance.models  # noqa: F401
 import app.modules.hrd.models  # noqa: F401
 import app.modules.integrations.models  # noqa: F401
+import app.modules.kpi.models  # noqa: F401
 import app.modules.notifications.models  # noqa: F401
 import app.modules.pages  # noqa: F401
 import app.modules.payroll.models  # noqa: F401

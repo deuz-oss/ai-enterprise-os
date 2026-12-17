@@ -11,6 +11,7 @@ describe("notificationLink", () => {
   it("digest kepatuhan & jenis lain", () => {
     expect(notificationLink("compliance_digest:2026-W49", "hr")).toBe("/employees#kepatuhan");
     expect(notificationLink("payroll_run", "hr")).toBe("/payroll");
+    expect(notificationLink("kpi_objective", "operations")).toBe("/kpi#persetujuan");
     expect(notificationLink("tidak_dikenal", "hr")).toBeNull();
     expect(notificationLink(null, "hr")).toBeNull();
   });

@@ -20,6 +20,8 @@ export function notificationLink(entityType: string | null, role: string | undef
       return "/chat";
     case "interview_schedule":
       return "/job-orders";
+    case "kpi_objective":
+      return "/kpi#persetujuan";
     default:
       return null;
   }
