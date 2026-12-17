@@ -7,7 +7,7 @@ Tabel `shifts` (definisi shift + toleransi terlambat) dan `shift_assignments`
 RLS ditambahkan langsung di migrasi yang sama (pola `4eae323acbfb_client_sites_geofencing.py`).
 
 Revision ID: c3e5a7b9d1f2
-Revises: b2d4f6a8c0e1
+Revises: f1a3c5e7b9d2
 Create Date: 2026-12-15 17:10:00.000000
 
 """
@@ -18,7 +18,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "c3e5a7b9d1f2"
-down_revision: str | None = "b2d4f6a8c0e1"
+down_revision: str | None = "f1a3c5e7b9d2"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
