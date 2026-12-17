@@ -16,6 +16,7 @@ from app.modules.ess.schemas import (
     MyAttendanceTodayOut,
     MyAttendanceWeekDayOut,
     MyPayslipOut,
+    MyShiftDayOut,
     OvertimeRequestCreate,
     OvertimeRequestOut,
     ProfileOut,
@@ -95,6 +96,17 @@ def my_attendance_week(
     db: Session = Depends(get_db),
 ):
     return service.list_week_attendance(db, current_user, start_date=start_date)
+
+
+@router.get("/shift-schedule", response_model=list[MyShiftDayOut])
+def my_shift_schedule(
+    start_date: date | None = Query(None),
+    days: int = Query(14, ge=1, le=31),
+    current_user=Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Jadwal shift sendiri (default 14 hari ke depan dari hari ini)."""
+    return service.own_shift_schedule(db, current_user, start_date, days)
 
 
 @router.post("/attendance/clock-in")

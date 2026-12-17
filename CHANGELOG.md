@@ -6,6 +6,15 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/id/1.1.0/).
 
 ## [Unreleased]
 
+### Added — Shift bergilir dan terlambat otomatis
+
+- Tabel baru `shifts` (nama, jam mulai/selesai, toleransi terlambat) dan `shift_assignments` (jadwal per karyawan per tanggal; `shift_id` kosong = libur). Migrasi `c3e5a7b9d1f2` (+ RLS).
+- `/attendance/shifts` (daftar/tambah/ubah/nonaktifkan), `POST /attendance/roster/generate` (pola berulang + geser pola per karyawan supaya tim bergantian, maks 92 hari, menimpa rentang yang sama), `GET /attendance/roster`, `DELETE /attendance/roster/{employee_id}`.
+- Clock-in mobile/web kini otomatis berstatus `terlambat` bila lewat jam mulai + toleransi; kolom baru `attendance_records.late_minutes`. Shift malam yang melewati tengah malam dihitung terhadap shift kemarin. Tanpa jadwal, jam shift default karyawan dipakai (toleransi 0); tanpa keduanya tetap `hadir` seperti dulu.
+- Setelan baru `ATTENDANCE_TIMEZONE` (bawaan `Asia/Jakarta`) untuk membandingkan jam clock-in dengan jam shift.
+- `GET /me/shift-schedule`: jadwal shift sendiri. Portal Saya menampilkan shift hari ini dan label "Terlambat N menit"; app mobile menampilkan menit terlambat setelah clock-in.
+- Halaman Absensi: panel "Shift & Jadwal Bergilir" (kelola shift, buat jadwal dari pola, tabel 7 hari); kolom status menampilkan menit terlambat.
+
 ### Added — Audit 2026-11-11 Phase 3-6 (lanjutan): pencarian server, aksi massal, Payroll mobile, wallet Decimal, Xendit, AI gaji & absensi
 
 Sumber: `docs/design/FULL_AUDIT-2026-11-11.md` §8, §10, C10, Top-20 #8, §15 #3 dan #4.

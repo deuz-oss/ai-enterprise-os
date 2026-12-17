@@ -6,6 +6,7 @@ import { api, downloadFile, formatDate, formatTime } from "../api/client";
 import { Calendar, CheckCircle2, XCircle } from "lucide-react";
 import { CalloutBlock, PageHeader, PropertiesPanel, PropertyRow } from "../components/workspace";
 import { AttendanceImportTriage, type ImportTriage } from "../components/AttendanceImportTriage";
+import { ShiftSchedulePanel } from "../components/ShiftSchedulePanel";
 
 interface EmployeeRow {
   id: string;
@@ -26,6 +27,7 @@ interface DailyRecord {
   has_clock_in_selfie: boolean;
   has_clock_out_selfie: boolean;
   overtime_hours: number;
+  late_minutes?: number;
   source: string;
   notes: string | null;
 }
@@ -236,7 +238,12 @@ export default function Attendance() {
     {
       key: "status",
       header: "Status",
-      cell: (r) => <span className="pill p-gray">{STATUS_LABELS[r.status] ?? r.status}</span>,
+      cell: (r) => (
+        <span className="pill p-gray">
+          {STATUS_LABELS[r.status] ?? r.status}
+          {r.late_minutes ? ` · ${r.late_minutes} mnt` : ""}
+        </span>
+      ),
       sortValue: (r) => r.status,
     },
     {
@@ -563,6 +570,8 @@ export default function Attendance() {
         emptyTitle="Belum ada record untuk periode ini."
       />
       )}
+
+      <ShiftSchedulePanel employees={employees ?? []} />
     </div>
   );
 }

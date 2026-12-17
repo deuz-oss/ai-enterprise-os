@@ -75,6 +75,7 @@ class MyAttendanceTodayOut(BaseModel):
     clock_out_address: str | None
     has_clock_in_selfie: bool
     has_clock_out_selfie: bool
+    late_minutes: int = 0
 
     @classmethod
     def from_record(cls, record) -> "MyAttendanceTodayOut":
@@ -88,7 +89,20 @@ class MyAttendanceTodayOut(BaseModel):
             clock_out_address=record.clock_out_address,
             has_clock_in_selfie=bool(record.clock_in_selfie_key),
             has_clock_out_selfie=bool(record.clock_out_selfie_key),
+            late_minutes=record.late_minutes or 0,
         )
+
+
+class MyShiftDayOut(BaseModel):
+    """Satu hari jadwal shift milik akun sendiri. shift_name kosong = libur
+    (jadwal) atau belum diatur (source "kosong")."""
+
+    date: date
+    shift_name: str | None
+    start_time: time | None
+    end_time: time | None
+    grace_minutes: int
+    source: str  # "jadwal" | "default" | "libur" | "kosong"
 
 
 class MyAttendanceWeekDayOut(BaseModel):

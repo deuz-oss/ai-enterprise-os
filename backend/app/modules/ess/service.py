@@ -229,11 +229,19 @@ def mobile_clock(
                 detail="Absensi hari ini sudah tercatat — ajukan koreksi ke HR/Ops bila keliru",
             )
         # Status non-hadir (cuti/izin/sakit disetujui ESS) tidak boleh ditimpa clock-in.
+        # Terlambat otomatis: bandingkan dengan shift berlaku (jadwal bergilir
+        # atau jam shift default karyawan) memakai tanggal lokal ATTENDANCE_TIMEZONE;
+        # shift malam lewat tengah malam dihitung terhadap shift kemarin.
+        from app.modules.attendance.shifts import late_minutes_for, shift_for_clock_in
+
+        shift, shift_day = shift_for_clock_in(db, employee, now)
+        late = late_minutes_for(shift, shift_day, now)
         record = AttendanceRecord(
             tenant_id=employee.tenant_id,
             employee_id=employee.id,
             date=today,
-            status=AttendanceStatus.hadir,
+            status=AttendanceStatus.terlambat if late > 0 else AttendanceStatus.hadir,
+            late_minutes=late,
             clock_in=now,
             clock_in_geo=geo,
             clock_in_address=address,
@@ -304,7 +312,62 @@ def mobile_clock(
         "geo": geo,
         "address": address,
         "status": record.status.value,
+        "late_minutes": record.late_minutes or 0,
     }
+
+
+def own_shift_schedule(db: Session, user, start_date: date | None, days: int) -> list[dict]:
+    """Jadwal shift sendiri per hari (roster bergilir, jatuh ke jam default)."""
+    from datetime import timedelta
+
+    from app.modules.attendance.models import ShiftAssignment
+    from app.modules.attendance.shifts import effective_shift
+
+    employee = get_own_employee(db, user)
+    start = start_date or date.today()
+    days = max(1, min(days, 31))
+    end = start + timedelta(days=days - 1)
+    libur = {
+        a.date
+        for a in db.execute(
+            select(ShiftAssignment).where(
+                ShiftAssignment.employee_id == employee.id,
+                ShiftAssignment.date >= start,
+                ShiftAssignment.date <= end,
+                ShiftAssignment.shift_id.is_(None),
+            )
+        )
+        .scalars()
+        .all()
+    }
+    out: list[dict[str, object]] = []
+    for i in range(days):
+        day = start + timedelta(days=i)
+        shift = effective_shift(db, employee, day)
+        if shift is None:
+            source = "libur" if day in libur else "kosong"
+            out.append(
+                {
+                    "date": day,
+                    "shift_name": None,
+                    "start_time": None,
+                    "end_time": None,
+                    "grace_minutes": 0,
+                    "source": source,
+                }
+            )
+        else:
+            out.append(
+                {
+                    "date": day,
+                    "shift_name": shift.name,
+                    "start_time": shift.start_time,
+                    "end_time": shift.end_time,
+                    "grace_minutes": shift.grace_minutes,
+                    "source": shift.source,
+                }
+            )
+    return out
 
 
 def own_selfie_url(db: Session, user, record_id: str, which: str) -> str:

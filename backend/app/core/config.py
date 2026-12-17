@@ -30,6 +30,9 @@ class Settings(BaseSettings):
     secret_key: str = DEFAULT_SECRET_KEY
     access_token_expire_minutes: int = 480
     cors_origins: str = "http://localhost:3000,http://localhost:5173"
+    # Zona waktu jam kerja untuk menghitung keterlambatan clock-in terhadap
+    # jam mulai shift (jam shift disimpan sebagai jam dinding lokal).
+    attendance_timezone: str = "Asia/Jakarta"
 
     admin_email: str = "admin@example.com"
     admin_password: str = DEFAULT_ADMIN_PASSWORD
