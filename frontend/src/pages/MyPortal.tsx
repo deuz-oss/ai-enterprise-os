@@ -1,7 +1,7 @@
 import { type Column, DataTable, Dialog, PeriodPicker } from "../components/ui";
 import { FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, formatDate, formatDateTime, formatRupiah, setToken } from "../api/client";
+import { api, downloadFile, formatDate, formatDateTime, formatRupiah, setToken } from "../api/client";
 import {
   ArrowLeft,
   Bell,
@@ -613,6 +613,9 @@ export default function MyPortal() {
     queryFn: () => api.get<TodayAttendance | null>("/me/attendance/today"),
   });
   const [clockDirection, setClockDirection] = useState<"in" | "out" | null>(null);
+  // Unduh PDF slip gaji sendiri (lihat downloadPayslip).
+  const [downloadingSlipId, setDownloadingSlipId] = useState<string | null>(null);
+  const [slipDownloadError, setSlipDownloadError] = useState<string | null>(null);
   const [clockError, setClockError] = useState<string | null>(null);
   const [showCamera, setShowCamera] = useState(false);
   const pendingCoordsRef = useRef<{ lat: number; lng: number } | null>(null);
@@ -778,6 +781,21 @@ export default function MyPortal() {
         </button>
       ) : null,
   });
+  // Unduh PDF slip gaji sendiri (hanya run final) lewat /me/payslips/{id}/pdf.
+  const downloadPayslip = async (p: PayslipRow) => {
+    setDownloadingSlipId(p.id);
+    setSlipDownloadError(null);
+    try {
+      await downloadFile(
+        `/me/payslips/${p.id}/pdf`,
+        `slip-gaji-${p.year}-${String(p.month).padStart(2, "0")}.pdf`,
+      );
+    } catch (err) {
+      setSlipDownloadError(err instanceof Error ? err.message : "Gagal mengunduh slip gaji.");
+    } finally {
+      setDownloadingSlipId(null);
+    }
+  };
   const downloadButton = (path: string, label = "Unduh") => (
     <button
       onClick={() => openDownload(path)}
@@ -844,6 +862,20 @@ export default function MyPortal() {
       numeric: true,
       className: "text-rose-700 dark:text-rose-400",
       cell: (p) => `-${formatRupiah(Number(p.deductions))}`,
+    },
+    {
+      key: "pdf",
+      header: "Slip PDF",
+      cell: (p) => (
+        <button
+          onClick={() => void downloadPayslip(p)}
+          disabled={downloadingSlipId === p.id}
+          className="text-sm font-medium hover:opacity-80 disabled:opacity-50"
+          style={{ color: "var(--accent)" }}
+        >
+          {downloadingSlipId === p.id ? "Mengunduh..." : "Unduh PDF"}
+        </button>
+      ),
     },
   ];
   const correctionColumns: Column<AttendanceCorrectionRow>[] = [
@@ -1071,6 +1103,9 @@ export default function MyPortal() {
         </div>
         {/* px-4 di HP: kartu induk p-0 (tabel desktop rata tepi). */}
         <div className="px-4 pb-4 sm:p-0">
+          {slipDownloadError && (
+            <p className="px-0 py-2 text-sm text-red-600 sm:px-4 dark:text-red-400">{slipDownloadError}</p>
+          )}
           <DataTable
             plain
             label="Riwayat slip gaji"

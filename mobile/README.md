@@ -11,6 +11,7 @@ mendekati akhir. Tab ditampilkan sesuai role pengguna.
 | Beranda | Angka ringkasan dari `GET /overview` | semua |
 | Absensi | Setujui/batalkan persetujuan absensi & lembur | admin, operations, management |
 | Payrol | Daftar run → slip gaji (read-only) | admin, operations, finance, management |
+| Portal | Profil, cuti, absen GPS+selfie, slip gaji + unduh PDF | karyawan, admin |
 | Kontrak | Kontrak yang segera berakhir (30/60/90 hari) | admin, hr, management |
 
 ## Menjalankan

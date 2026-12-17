@@ -398,6 +398,31 @@ def list_payslips(db: Session, user) -> list[dict]:
     ]
 
 
+def own_payslip_pdf(db: Session, user, payslip_id: str) -> tuple[bytes, str]:
+    """PDF slip gaji milik akun sendiri, hanya dari payroll run final.
+
+    Slip milik karyawan lain atau dari run yang belum final dijawab 404 yang
+    sama, supaya portal tidak membocorkan keberadaan slip orang lain.
+    """
+    from app.modules.payroll import service as payroll_service
+
+    own_id = get_own_employee(db, user).id
+    slip_uuid = parse_uuid(payslip_id)
+    if slip_uuid is None:
+        raise HTTPException(status_code=404, detail="Slip gaji tidak ditemukan")
+    row = db.execute(
+        select(Payslip, PayrollRun)
+        .join(PayrollRun, Payslip.run_id == PayrollRun.id)
+        .where(Payslip.id == slip_uuid)
+        .where(Payslip.employee_id == own_id)
+        .where(PayrollRun.status == PayrollRunStatus.final)
+    ).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Slip gaji tidak ditemukan")
+    _slip, run = row
+    return payroll_service.employee_payslip_pdf(db, str(run.id), str(own_id))
+
+
 # ---------- Absensi sendiri ----------
 
 

@@ -1,4 +1,8 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:open_filex/open_filex.dart';
+import 'package:path_provider/path_provider.dart';
 
 import '../api/api_client.dart';
 import '../models/models.dart';
@@ -343,6 +347,35 @@ class _PortalTabState extends State<PortalTab> {
         ),
       );
 
+  String? _downloadingSlipId;
+
+  /// Unduh PDF slip gaji sendiri (hanya run final) lalu buka dengan
+  /// aplikasi PDF bawaan perangkat. File disimpan di folder dokumen app.
+  Future<void> _downloadSlip(MyPayslip slip) async {
+    if (_downloadingSlipId != null) return;
+    setState(() => _downloadingSlipId = slip.id);
+    try {
+      final bytes = await ApiClient.instance.getBytes('/me/payslips/${slip.id}/pdf');
+      final dir = await getApplicationDocumentsDirectory();
+      final month = slip.month.toString().padLeft(2, '0');
+      final file = File('${dir.path}/slip-gaji-${slip.year}-$month.pdf');
+      await file.writeAsBytes(bytes, flush: true);
+      final result = await OpenFilex.open(file.path, type: 'application/pdf');
+      if (!mounted) return;
+      if (result.type != ResultType.done) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('Slip tersimpan, tapi belum ada aplikasi pembuka PDF: ${result.message}'),
+        ));
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('Gagal mengunduh slip: $e')));
+    } finally {
+      if (mounted) setState(() => _downloadingSlipId = null);
+    }
+  }
+
   Widget _payslipsCard(List<MyPayslip> slips) => Card(
         elevation: 0,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
@@ -360,12 +393,20 @@ class _PortalTabState extends State<PortalTab> {
                 ListTile(
                   contentPadding: EdgeInsets.zero,
                   dense: true,
-                  leading: const Icon(Icons.receipt_long_outlined),
+                  leading: _downloadingSlipId == slip.id
+                      ? const SizedBox(
+                          width: 24,
+                          height: 24,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.picture_as_pdf_outlined),
                   title: Text('${_monthName(slip.month)} ${slip.year}'),
                   subtitle: Text(
                     'Bruto ${_rupiah(slip.gross)} · PPh21 -${_rupiah(slip.taxPph21)}'
-                    + (slip.overtimeHours > 0 ? ' · lembur ${slip.overtimeHours} jam' : ''),
+                    + (slip.overtimeHours > 0 ? ' · lembur ${slip.overtimeHours} jam' : '')
+                    + '\nKetuk untuk unduh PDF',
                   ),
+                  onTap: () => _downloadSlip(slip),
                   trailing: Text(
                     _rupiah(slip.netPay),
                     style: TextStyle(
