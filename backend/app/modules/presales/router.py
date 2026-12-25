@@ -76,7 +76,7 @@ def list_companies(
     response: Response,
     q: str | None = Query(None, max_length=100),
     limit: int = Query(200, ge=1, le=1000),
-    offset: int = Query(0, ge=0),
+    offset: int = Query(0, ge=0, le=1_000_000_000),
     db: Session = Depends(get_db),
 ):
     rows, total = service.list_companies(db, q=q, limit=limit, offset=offset)
@@ -489,7 +489,7 @@ def list_leads(
     q: str | None = Query(None, max_length=100),
     owner_id: str | None = None,
     limit: int = Query(200, ge=1, le=1000),
-    offset: int = Query(0, ge=0),
+    offset: int = Query(0, ge=0, le=1_000_000_000),
     db: Session = Depends(get_db),
 ):
     rows, total = service.list_leads(

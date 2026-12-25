@@ -259,6 +259,16 @@ function RekonsiliasiCard() {
               Abaikan
             </button>
           )}
+          {ln.status === "diabaikan" && (
+            <button
+              type="button"
+              disabled={unmatch.isPending}
+              onClick={() => unmatch.mutate(ln.id)}
+              className="font-medium text-[var(--accent)] hover:opacity-80"
+            >
+              Batal abaikan
+            </button>
+          )}
           {ln.status === "tercocok" && (
             <>
               <span aria-label="sudah dicocokkan">✓</span>
@@ -712,7 +722,7 @@ function LedgerCard() {
   const ledger = useQuery({
     queryKey: ["ledger", activeCode, year],
     queryFn: () =>
-      api.get<{ account: string; account_name: string; year: number; lines: LedgerLine[] }>(
+      api.get<{ account: string; account_name: string; year: number; opening_balance: number; lines: LedgerLine[] }>(
         `/accounting/ledger/${activeCode}?year=${year}`
       ),
     enabled: !!activeCode,
@@ -742,7 +752,7 @@ function LedgerCard() {
           placeholder="Kode akun (mis. 1-1100)"
           className="input text-xs"
         />
-        <input type="number" value={year} onChange={(e) => setYear(Number(e.target.value))} className="input w-20 text-xs" aria-label="Tahun anomali saldo akun" />
+        <input type="number" value={year} onChange={(e) => setYear(Number(e.target.value))} className="input w-20 text-xs" aria-label="Tahun buku besar" />
         <button
           className="btn-secondary text-xs"
           disabled={!accountCode}
@@ -753,7 +763,12 @@ function LedgerCard() {
       </div>
       {ledger.error && <p className="text-xs text-red-600 dark:text-red-400">{(ledger.error as Error).message}</p>}
       {ledger.data && (
-<DataTable
+        <p className="text-xs" style={{ color: "var(--text-muted)" }}>
+          Saldo awal {ledger.data.year}: {formatRupiah(ledger.data.opening_balance)}
+        </p>
+      )}
+      {ledger.data && (
+        <DataTable
           plain
           label={`Buku besar ${ledger.data.account} ${ledger.data.account_name}`}
           rows={ledger.data.lines}

@@ -2,25 +2,22 @@ from datetime import datetime
 from decimal import Decimal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
+from app.core.validation import MAX_MONEY, Money, Month, Year
 from app.modules.payroll.models import PayrollRunStatus, PayrollRunType, SalaryHoldStatus
+
+# Per slip; menyisakan ruang supaya penjumlahannya tetap muat di Numeric(14, 2).
+_MAX = Decimal(str(MAX_MONEY)) // 100
 
 
 class AttendanceUpsert(BaseModel):
     employee_id: UUID
-    year: int
-    month: int
-    present_days: int = 0
-    overtime_hours: int = 0
-    notes: str | None = None
-
-    @field_validator("month")
-    @classmethod
-    def _valid_month(cls, v: int) -> int:
-        if not 1 <= v <= 12:
-            raise ValueError("Bulan harus 1-12")
-        return v
+    year: Year
+    month: Month
+    present_days: int = Field(default=0, ge=0, le=31)
+    overtime_hours: int = Field(default=0, ge=0, le=744)
+    notes: str | None = Field(default=None, max_length=500)
 
 
 class AttendanceOut(BaseModel):
@@ -38,17 +35,10 @@ class AttendanceOut(BaseModel):
 
 
 class RunCreate(BaseModel):
-    year: int
-    month: int
+    year: Year
+    month: Month
     run_type: PayrollRunType = PayrollRunType.internal
     client_id: UUID | None = None
-
-    @field_validator("month")
-    @classmethod
-    def _valid_month(cls, v: int) -> int:
-        if not 1 <= v <= 12:
-            raise ValueError("Bulan harus 1-12")
-        return v
 
     @model_validator(mode="after")
     def _proyek_needs_client(self) -> "RunCreate":
@@ -71,9 +61,9 @@ class GenerateSlipsRequest(BaseModel):
 
     employee_ids: list[UUID] | None = None
     # Decimal: JSON number diparse eksak (tanpa lewat float biner).
-    allowance: Decimal = Field(default=Decimal(0), ge=0)
-    deductions: Decimal = Field(default=Decimal(0), ge=0)
-    overtime_rate: Decimal = Field(default=Decimal(0), ge=0)
+    allowance: Decimal = Field(default=Decimal(0), ge=0, le=_MAX)
+    deductions: Decimal = Field(default=Decimal(0), ge=0, le=_MAX)
+    overtime_rate: Decimal = Field(default=Decimal(0), ge=0, le=_MAX)
     prorata_absensi: bool = False
     bpjs_enabled: bool = False
 
@@ -124,11 +114,11 @@ class ClientDecisionIn(BaseModel):
 
 
 class TaxPreviewIn(BaseModel):
-    gross_monthly: float
+    gross_monthly: Money
     marital_status: str = "tk"
-    dependents: int = 0
+    dependents: int = Field(default=0, ge=0, le=20)
     method: str = "ter"  # "ter" atau "pasal17"
-    months: int = 1
+    months: int = Field(default=1, ge=1, le=12)
 
 
 # ---------- Saltab ----------
@@ -157,7 +147,7 @@ class SaltabRowOut(BaseModel):
 
 
 class SaltabComponentUpdate(BaseModel):
-    amount: Decimal
+    amount: Decimal = Field(le=_MAX)
 
     @field_validator("amount")
     @classmethod
@@ -175,7 +165,7 @@ class SaltabComponentCreate(BaseModel):
     ctype: str
     code: str = Field(min_length=1, max_length=50)
     name: str = Field(min_length=1, max_length=255)
-    amount: Decimal
+    amount: Decimal = Field(le=_MAX)
 
     @field_validator("amount")
     @classmethod
@@ -195,8 +185,12 @@ class SaltabComponentCreate(BaseModel):
 # ---------- Tahan Gaji -> Cairkan ----------
 
 
+class SendSaltabIn(BaseModel):
+    recipient_email: EmailStr
+
+
 class SalaryHoldCreate(BaseModel):
-    amount: Decimal = Field(gt=0)
+    amount: Decimal = Field(gt=0, le=_MAX)
     reason: str = Field(min_length=1, max_length=500)
 
 

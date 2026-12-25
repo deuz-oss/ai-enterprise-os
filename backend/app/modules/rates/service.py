@@ -59,7 +59,11 @@ def get_effective_pph21(db: Session, effective_date: date) -> Pph21Config | None
 
 def create_pph21_config(db: Session, payload) -> Pph21Config:
     _check_duplicate(db, Pph21Config, payload.effective_from)
-    obj = Pph21Config(**payload.model_dump(), tenant_id=get_tenant())
+    obj = Pph21Config(
+        **payload.model_dump(mode="json", exclude={"effective_from"}),
+        effective_from=payload.effective_from,
+        tenant_id=get_tenant(),
+    )
     db.add(obj)
     db.commit()
     db.refresh(obj)
@@ -87,7 +91,11 @@ def get_effective_bpjs(db: Session, effective_date: date) -> BpjsConfig | None:
 
 def create_bpjs_config(db: Session, payload) -> BpjsConfig:
     _check_duplicate(db, BpjsConfig, payload.effective_from)
-    obj = BpjsConfig(**payload.model_dump(), tenant_id=get_tenant())
+    obj = BpjsConfig(
+        **payload.model_dump(mode="json", exclude={"effective_from"}),
+        effective_from=payload.effective_from,
+        tenant_id=get_tenant(),
+    )
     db.add(obj)
     db.commit()
     db.refresh(obj)

@@ -1,8 +1,9 @@
 from datetime import date, datetime
 from decimal import Decimal
+from typing import Annotated
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.validation import BoundedDate, Name200, Name255, Str50, Str60, Str255, Str500
 from app.modules.clients.models import ClientStatus, DocumentType
@@ -78,19 +79,23 @@ class ClientPortalAccessOut(BaseModel):
     last_accessed_at: datetime | None
 
 
+Latitude = Annotated[Decimal, Field(ge=-90, le=90)]
+Longitude = Annotated[Decimal, Field(ge=-180, le=180)]
+
+
 class ClientSiteCreate(BaseModel):
     name: Name200
     address: Str500 | None = None
-    latitude: Decimal
-    longitude: Decimal
+    latitude: Latitude
+    longitude: Longitude
     radius_meters: int
 
 
 class ClientSiteUpdate(BaseModel):
     name: Name200 | None = None
     address: Str500 | None = None
-    latitude: Decimal | None = None
-    longitude: Decimal | None = None
+    latitude: Latitude | None = None
+    longitude: Longitude | None = None
     radius_meters: int | None = None
 
 

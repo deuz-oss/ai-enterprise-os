@@ -6,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.core.bootstrap import run_bootstrap
 from app.core.config import get_settings
 from app.core.database import Base, SessionLocal, engine
+from app.core.db_errors import register_db_error_handlers
 from app.core.security import require_active_subscription, require_roles
 from app.core.storage import ensure_storage
 from app.core.tenancy import TenantContextMiddleware
@@ -32,6 +33,7 @@ async def lifespan(app: FastAPI):
 def create_app() -> FastAPI:
     settings = get_settings()
     app = FastAPI(title=settings.project_name, version="0.2.0", lifespan=lifespan)
+    register_db_error_handlers(app)
 
     # Konteks tenant harus terpasang sebelum dependency/endpoint dieksekusi.
     app.add_middleware(TenantContextMiddleware)

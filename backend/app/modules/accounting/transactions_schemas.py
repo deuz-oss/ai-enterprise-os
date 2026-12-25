@@ -2,13 +2,15 @@ from datetime import date
 from typing import Any
 from uuid import UUID
 
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field
+
+from app.core.validation import Money, Month, PositiveMoney, Rate, Year
 
 
 class BankTxCreate(BaseModel):
     tx_type: str  # penerimaan | pembayaran | transfer_antar_rekening
     bank_account_id: str
-    amount: float
+    amount: PositiveMoney
     tx_date: date | None = None
     counter_account_id: str | None = None
     description: str | None = None
@@ -28,14 +30,14 @@ class BankTxOut(BaseModel):
 
 
 class PurchaseBillCreate(BaseModel):
-    vendor_name: str
+    vendor_name: str = Field(max_length=255)
     expense_account_id: str
-    amount: float
-    ppn_rate: float = 0
+    amount: PositiveMoney
+    ppn_rate: Rate = 0
     entry_date: date | None = None
     due_date: date | None = None
-    bill_number: str | None = None
-    notes: str | None = None
+    bill_number: str | None = Field(default=None, max_length=100)
+    notes: str | None = Field(default=None, max_length=500)
 
 
 class PurchaseBillOut(BaseModel):
@@ -53,21 +55,27 @@ class PurchaseBillOut(BaseModel):
     notes: str | None
 
 
+class PayBillIn(BaseModel):
+    bank_account_id: str
+
+
+class PeriodIn(BaseModel):
+    year: Year
+    month: Month
+
+
+class DisposeAssetIn(BaseModel):
+    proceeds: Money = 0
+
+
 class FixedAssetCreate(BaseModel):
-    name: str
+    name: str = Field(min_length=1, max_length=255)
     asset_account_id: str
     funding_account_id: str | None = None
     acquisition_date: date | None = None
-    cost: float
-    useful_life_months: int = 48
-    notes: str | None = None
-
-    @field_validator("cost")
-    @classmethod
-    def _positive(cls, v: float) -> float:
-        if v <= 0:
-            raise ValueError("Harga perolehan harus > 0")
-        return v
+    cost: PositiveMoney
+    useful_life_months: int = Field(default=48, ge=1, le=1200)
+    notes: str | None = Field(default=None, max_length=500)
 
 
 class FixedAssetOut(BaseModel):

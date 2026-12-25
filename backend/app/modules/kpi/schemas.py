@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
 from app.modules.kpi.models import (
@@ -16,6 +16,9 @@ from app.modules.kpi.models import (
 from pydantic import BaseModel, Field, field_validator
 
 Band = Literal["green", "yellow", "red"]
+# Batas kolom Numeric(18, 4).
+Value = Annotated[Decimal, Field(ge=Decimal(-(10**13)), le=Decimal(10**13))]
+SortOrder = Annotated[int, Field(ge=0, le=10_000)]
 
 
 # ---------- Pengaturan & peran ----------
@@ -72,7 +75,7 @@ class PersonOut(BaseModel):
 class DepartmentIn(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     head_user_id: UUID | None = None
-    sort_order: int = 0
+    sort_order: SortOrder = 0
     is_active: bool = True
 
 
@@ -127,11 +130,11 @@ class ItemIn(BaseModel):
     direction: KpiDirection = KpiDirection.up
     aggregation: KpiAggregation = KpiAggregation.average
     weight: Decimal = Field(ge=0, le=100)
-    target: Decimal
-    monthly_plan: list[Decimal | None] | None = None
+    target: Value
+    monthly_plan: list[Value | None] | None = None
     pic_user_id: UUID | None = None
     pic_label: str | None = Field(None, max_length=120)
-    sort_order: int = 0
+    sort_order: SortOrder = 0
 
     @field_validator("monthly_plan")
     @classmethod
@@ -148,11 +151,11 @@ class ItemUpdate(BaseModel):
     direction: KpiDirection | None = None
     aggregation: KpiAggregation | None = None
     weight: Decimal | None = Field(None, ge=0, le=100)
-    target: Decimal | None = None
-    monthly_plan: list[Decimal | None] | None = None
+    target: Value | None = None
+    monthly_plan: list[Value | None] | None = None
     pic_user_id: UUID | None = None
     pic_label: str | None = Field(None, max_length=120)
-    sort_order: int | None = None
+    sort_order: SortOrder | None = None
 
     @field_validator("monthly_plan")
     @classmethod
@@ -266,7 +269,7 @@ class NoteIn(BaseModel):
 
 
 class CheckinIn(BaseModel):
-    actual_value: Decimal
+    actual_value: Value
     note: str | None = None
     evidence_url: str | None = Field(None, max_length=500)
 

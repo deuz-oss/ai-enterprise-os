@@ -17,6 +17,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.llm import chat_completion
+from app.core.pagination import like_pattern
 from app.modules.accounting.models import (
     BankStatementLine,
     JournalEntry,
@@ -70,7 +71,7 @@ def close_checklist(db: Session, year: int, month: int) -> dict:
             select(Invoice).where(
                 Invoice.year == year,
                 Invoice.month == month,
-                Invoice.status != InvoiceStatus.draft,
+                Invoice.status.not_in((InvoiceStatus.draft, InvoiceStatus.cancelled)),
             )
         )
         .scalars()
@@ -344,7 +345,7 @@ def executive_summary(db: Session, year: int, month: int | None = None) -> dict:
         metrics_text += f"Klien terbesar: {top['client']} (pendapatan Rp{top['revenue']:,.0f})\n"
         metrics_text += f"Jumlah klien aktif: {len(by_client)}"
 
-    summary_text = _try_llm_narration(metrics_text, period_label)
+    summary_text, source = _try_llm_narration(metrics_text, period_label)
     return {
         "period": period_label,
         "metrics": {
@@ -354,14 +355,12 @@ def executive_summary(db: Session, year: int, month: int | None = None) -> dict:
             "active_clients": len(by_client),
         },
         "narrative": summary_text,
-        "source": "llm"
-        if "AI_BASE_URL" in str(type(summary_text)) or len(summary_text) > 100
-        else "template",
+        "source": source,
     }
 
 
-def _try_llm_narration(metrics_text: str, period_label: str) -> str:
-    """Coba narasi via LLM; fallback ke template bila AI tidak tersedia."""
+def _try_llm_narration(metrics_text: str, period_label: str) -> tuple[str, str]:
+    """(narasi, sumber); fallback ke template bila AI tidak tersedia."""
     try:
         result = chat_completion(
             "Anda adalah CFO perusahaan outsourcing Indonesia. "
@@ -373,7 +372,9 @@ def _try_llm_narration(metrics_text: str, period_label: str) -> str:
             json_mode=False,
             feature="accounting.narration",
         )
-        return str(result).strip()[:2000]
+        text = str(result).strip()[:2000]
+        if text:
+            return text, "llm"
     except Exception:
         pass
     # Template fallback
@@ -383,7 +384,7 @@ def _try_llm_narration(metrics_text: str, period_label: str) -> str:
     return (
         f"Ringkasan {period_label}: {revenue_line}. {net_line}. "
         "Data lengkap tersedia di modul Akunting."
-    )
+    ), "template"
 
 
 # ---------- 4. Kategori bill cerdas ----------
@@ -420,8 +421,10 @@ def suggest_bill_category(db: Session, vendor_name: str, description: str | None
     # Riwayat: cari bill dengan vendor serupa
     history = db.execute(
         select(PurchaseBill.expense_account_id, func.count(PurchaseBill.id))
-        .where(PurchaseBill.vendor_name.ilike(f"%{vendor_name[:20]}%"))
+        .where(PurchaseBill.vendor_name.ilike(like_pattern(vendor_name[:20]), escape="\\"))
         .group_by(PurchaseBill.expense_account_id)
+        # Akun yang paling sering dipakai; tanpa urutan hasilnya acak.
+        .order_by(func.count(PurchaseBill.id).desc())
     ).first()
     if history:
         from app.modules.accounting.models import Account
@@ -470,7 +473,7 @@ def ask_report(db: Session, question: str, year: int | None = None) -> dict:
             context_parts.append(f"  - {r.account_name}: Rp{r.amount:,.0f}")
 
     if any(w in q for w in ("neraca", "aset", "kewajiban")):
-        bs = balance_sheet(db, as_of=f"{effective_year}-12-31")
+        bs = balance_sheet(db, as_of=date(effective_year, 12, 31))
         context_parts.append(
             f"Neraca {effective_year}: Aset Rp{bs.assets.total:,.0f}, "
             f"Liabilitas Rp{bs.liabilities.total:,.0f}, Ekuitas Rp{bs.equity.total:,.0f}"

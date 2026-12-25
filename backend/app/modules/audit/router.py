@@ -24,7 +24,7 @@ def list_logs(
     entity_id: UUID | None = None,
     user_id: UUID | None = None,
     limit: int = Query(100, ge=1, le=500),
-    offset: int = Query(0, ge=0),
+    offset: int = Query(0, ge=0, le=1_000_000_000),
     db: Session = Depends(get_db),
 ):
     rows, total = service.query_logs(

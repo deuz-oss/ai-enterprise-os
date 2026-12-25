@@ -3,6 +3,7 @@ import json
 import logging
 import math
 from datetime import UTC, date, datetime, timedelta, timezone
+from uuid import UUID
 
 from fastapi import HTTPException, UploadFile
 from sqlalchemy import func, select
@@ -13,6 +14,7 @@ from app.core import storage
 from app.core.database import assert_not_referenced, parse_uuid
 from app.core.llm import ai_configured, chat_completion, embed_texts, vision_completion
 from app.core.pagination import paginate, search_filter
+from app.core.sequences import next_code
 from app.modules import audit
 from app.modules.auth.service import ensure_tenant_user
 from app.modules.blacklist import matching as blacklist_matching
@@ -481,8 +483,7 @@ def _get_candidate(db: Session, candidate_id: str) -> Candidate:
 
 
 def _generate_candidate_reference(db: Session) -> str:
-    total = db.scalar(select(func.count(Candidate.id))) or 0
-    return f"CAND-{total + 1:05d}"
+    return next_code(db, Candidate.reference, "CAND-", 5)
 
 
 def _pop_candidate_json_lists(data: dict) -> dict:
@@ -522,11 +523,15 @@ async def upload_cv(db: Session, candidate_id: str, file: UploadFile) -> Candida
     if len(data) > 25 * 1024 * 1024:
         raise HTTPException(status_code=413, detail="Ukuran CV maksimal 25 MB")
     file_name = file.filename or "cv.pdf"
+    previous_key = candidate.cv_object_key
     candidate.cv_object_key = storage.new_object_key(f"candidates/{candidate.id}", file_name)
     content_type = file.content_type or "application/octet-stream"
     storage.put_object(candidate.cv_object_key, data, content_type)
-    candidate.cv_file_name = file_name
+    candidate.cv_file_name = file_name[:255]
     db.commit()
+    # Berkas lama tidak dirujuk lagi -> hapus, supaya hak hapus UU PDP tuntas.
+    if previous_key:
+        storage.delete_object(previous_key)
     db.refresh(candidate)
     audit.log_event(
         db,
@@ -773,6 +778,34 @@ def _placements_stmt(
     return stmt
 
 
+def _has_live_placement(db: Session, candidate_id: UUID, *, exclude: UUID) -> bool:
+    return (
+        db.execute(
+            select(Placement.id)
+            .where(
+                Placement.candidate_id == candidate_id,
+                Placement.id != exclude,
+                Placement.status.not_in((PlacementStatus.rejected, PlacementStatus.cancelled)),
+            )
+            .limit(1)
+        ).first()
+        is not None
+    )
+
+
+def _reopen_if_unfilled(db: Session, jo: JobOrder) -> None:
+    """Kebalikan dari penandaan `filled`: karyawan yang batal bergabung membuka
+    lagi kuota job order-nya."""
+    db.flush()
+    onboarded = db.scalar(
+        select(func.count(Placement.id)).where(
+            Placement.job_order_id == jo.id, Placement.status == PlacementStatus.onboarded
+        )
+    )
+    if jo.status == JobOrderStatus.filled and (onboarded or 0) < jo.headcount:
+        jo.status = JobOrderStatus.screening
+
+
 def update_placement_status(
     db: Session,
     placement_id: str,
@@ -791,6 +824,7 @@ def update_placement_status(
         blocked = db.get(Candidate, placement.candidate_id)
         if blocked is not None and blacklist_matching.is_blacklisted(db, blocked):
             raise HTTPException(status_code=422, detail=blacklist_matching.BLACKLIST_BLOCK_DETAIL)
+    previous_status = placement.status
     placement.status = new_status
     if ojt_start_date is not None:
         placement.ojt_start_date = ojt_start_date
@@ -816,6 +850,9 @@ def update_placement_status(
             candidate.status = CandidateStatus.offered
         elif new_status == PlacementStatus.onboarded:
             candidate.status = CandidateStatus.placed
+            # Session tanpa autoflush: tanpa ini placement yang baru bergabung
+            # belum ikut terhitung dan job order tidak pernah jadi `filled`.
+            db.flush()
             active = db.execute(
                 select(Placement).where(
                     Placement.job_order_id == jo.id,
@@ -832,7 +869,17 @@ def update_placement_status(
             CandidateStatus.interview,
             CandidateStatus.offered,
         ):
-            candidate.status = CandidateStatus.rejected
+            # Satu kandidat bisa diproses di beberapa JO: baru "gagal" bila
+            # tidak ada placement lain yang masih berjalan.
+            if not _has_live_placement(db, candidate.id, exclude=placement.id):
+                candidate.status = CandidateStatus.rejected
+        elif new_status in (
+            PlacementStatus.sourced,
+            PlacementStatus.screening,
+        ) and candidate.status in (CandidateStatus.rejected, CandidateStatus.new):
+            candidate.status = CandidateStatus.screening
+        if previous_status == PlacementStatus.onboarded and new_status != previous_status:
+            _reopen_if_unfilled(db, jo)
     db.commit()
     db.refresh(placement)
     if (
@@ -960,6 +1007,22 @@ def get_hr_document_settings(db: Session) -> HrDocumentSettings:
     return settings
 
 
+def require_return_emails(db: Session) -> str:
+    """Alamat pengembalian dokumen HR; 422 bila tenant belum mengisinya."""
+    # Dibaca langsung (bukan get-or-create): pembuatan barisnya melakukan commit
+    # dan akan ikut menyimpan perubahan pemanggil yang lalu ditolak di sini.
+    return_emails = (db.execute(select(HrDocumentSettings.return_emails)).scalar() or "").strip()
+    if not return_emails:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "Email pengembalian dokumen HR belum diisi. Minta admin/management "
+                "mengisinya di halaman Job Order, menu Pengaturan Email Dokumen HR"
+            ),
+        )
+    return return_emails
+
+
 def update_hr_document_settings(db: Session, return_emails: str) -> HrDocumentSettings:
     settings = get_hr_document_settings(db)
     settings.return_emails = return_emails.strip()[:500]
@@ -985,6 +1048,17 @@ def send_offering_letter(db: Session, placement_id: str, payload: OfferingSendIn
     from app.modules.platform.models import Tenant
 
     placement = _get_placement(db, placement_id)
+    if placement.status in (
+        PlacementStatus.onboarded,
+        PlacementStatus.rejected,
+        PlacementStatus.cancelled,
+    ):
+        # Penawaran memindahkan placement ke `hired`: karyawan yang sudah
+        # bergabung mundur, yang sudah gagal/batal hidup lagi.
+        raise HTTPException(
+            status_code=409,
+            detail="Placement sudah selesai (bergabung/gagal/batal), tidak bisa dikirimi penawaran",
+        )
     candidate = _get_candidate(db, str(placement.candidate_id))
     jo = _get_job_order(db, str(placement.job_order_id))
     client = db.get(Client, jo.client_id)
@@ -1012,6 +1086,7 @@ def send_offering_letter(db: Session, placement_id: str, payload: OfferingSendIn
             ),
         )
 
+    return_emails = require_return_emails(db)
     pdf_bytes = _offering_letter_pdf(
         db, placement, candidate, jo, client, float(placement.offered_salary)
     )
@@ -1032,7 +1107,6 @@ def send_offering_letter(db: Session, placement_id: str, payload: OfferingSendIn
 
     tenant = db.get(Tenant, placement.tenant_id)
     tenant_name = tenant.name if tenant else "perusahaan kami"
-    return_emails = get_hr_document_settings(db).return_emails
     sign_note = (
         f"\n\nAnda juga bisa menandatangani secara elektronik lewat tautan berikut: "
         f"{request.sign_url}"

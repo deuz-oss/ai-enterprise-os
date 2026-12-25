@@ -71,7 +71,7 @@ def my_payslips(current_user=Depends(get_current_user), db: Session = Depends(ge
 
 @router.get("/attendance", response_model=list[MyAttendanceOut])
 def my_attendance(
-    year: int | None = Query(None),
+    year: int | None = Query(None, ge=2000, le=2100),
     month: int | None = Query(None, ge=1, le=12),
     current_user=Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -221,7 +221,7 @@ def cancel_overtime(
 
 @router.get("/leave-balance", response_model=LeaveBalanceOut | None)
 def my_leave_balance(
-    year: int | None = Query(None),
+    year: int | None = Query(None, ge=2000, le=2100),
     current_user=Depends(get_current_user),
     db: Session = Depends(get_db),
 ):

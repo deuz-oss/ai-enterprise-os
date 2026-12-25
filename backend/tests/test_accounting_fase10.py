@@ -128,10 +128,10 @@ def test_memorial_posting_flow_and_validations(client):
 
 
 def test_close_period_blocks_backdate(client):
-    from datetime import UTC, datetime, timedelta
+    from datetime import date, timedelta
 
     admin = _auth_header(client)
-    today = datetime.now(UTC).date()
+    today = date.today()
     last_month = today.replace(day=1) - timedelta(days=1)
 
     # Tutup bulan lalu
@@ -357,10 +357,10 @@ def test_reverse_twice_conflicts_and_memorial_or_missing_rejected(client):
 
 
 def test_reverse_into_closed_period_rejected(client):
-    from datetime import UTC, datetime, timedelta
+    from datetime import date, timedelta
 
     admin = _auth_header(client)
-    today = datetime.now(UTC).date()
+    today = date.today()
     last_month = today.replace(day=1) - timedelta(days=1)
 
     posted = _entry(

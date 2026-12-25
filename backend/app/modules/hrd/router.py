@@ -75,7 +75,7 @@ def list_employees(
     q: str | None = Query(None, max_length=100),
     status_filter: EmployeeStatus | None = Query(None, alias="status"),
     limit: int = Query(200, ge=1, le=1000),
-    offset: int = Query(0, ge=0),
+    offset: int = Query(0, ge=0, le=1_000_000_000),
     db: Session = Depends(get_db),
     current_user=Depends(get_current_user),
 ):
@@ -191,7 +191,9 @@ def list_leave_requests(
 
 
 @router.get("/reports/leave")
-def export_leave_csv(year: int | None = Query(None), db: Session = Depends(get_db)):
+def export_leave_csv(
+    year: int | None = Query(None, ge=2000, le=2100), db: Session = Depends(get_db)
+):
     """CSV rekap pengajuan cuti/izin satu tahun (default tahun berjalan)."""
     content, filename = ess_service.leave_recap_csv(db, year)
     return Response(
@@ -203,7 +205,7 @@ def export_leave_csv(year: int | None = Query(None), db: Session = Depends(get_d
 
 @router.get("/reports/attendance")
 def export_attendance_csv(
-    year: int | None = Query(None),
+    year: int | None = Query(None, ge=2000, le=2100),
     month: int | None = Query(None, ge=1, le=12),
     db: Session = Depends(get_db),
 ):
@@ -303,7 +305,7 @@ def upsert_leave_balance(
 @router.get("/{employee_id}/leave-balance", response_model=LeaveBalanceOut | None)
 def get_leave_balance(
     employee_id: str,
-    year: int = Query(...),
+    year: int = Query(..., ge=2000, le=2100),
     db: Session = Depends(get_db),
 ):
     """Jatah cuti karyawan untuk satu periode; null bila belum diatur."""

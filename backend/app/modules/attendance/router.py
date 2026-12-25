@@ -29,7 +29,7 @@ def download_template():
 @router.get("/records", response_model=list[AttendanceRecordOut])
 def list_records(
     response: Response,
-    year: int = Query(...),
+    year: int = Query(..., ge=2000, le=2100),
     month: int = Query(..., ge=1, le=12),
     employee_id: str | None = Query(None),
     q: str | None = Query(None, max_length=SEARCH_MAX_LEN, description="Nama atau NIK karyawan"),
@@ -37,7 +37,7 @@ def list_records(
     # batasnya jauh di atas list lain (±650 karyawan x 31 hari). Di atas itu
     # frontend memberi peringatan "terpotong" dari X-Total-Count.
     limit: int = Query(ATTENDANCE_MONTH_LIMIT, ge=1, le=ATTENDANCE_MONTH_LIMIT),
-    offset: int = Query(0, ge=0),
+    offset: int = Query(0, ge=0, le=1_000_000_000),
     db: Session = Depends(get_db),
     _user=Depends(get_current_user),
     _role=Depends(require_roles(*ATTENDANCE_ROLES)),

@@ -5,6 +5,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, field_validator
 
+from app.core.validation import CurrencyCode, HexColor, Money
 from app.modules.presales.models import (
     ActivityType,
     AgreementStatus,
@@ -40,14 +41,14 @@ class QuotationTemplateCreate(BaseModel):
     name: str
     field_schema: list[TemplateFieldDef]
     footer_text: str | None = None
-    accent_color: str = "#0f172a"
+    accent_color: HexColor = "#0f172a"
 
 
 class QuotationTemplateUpdate(BaseModel):
     name: str | None = None
     field_schema: list[TemplateFieldDef] | None = None
     footer_text: str | None = None
-    accent_color: str | None = None
+    accent_color: HexColor | None = None
     is_active: bool | None = None
 
 
@@ -295,11 +296,11 @@ class LeadCreate(BaseModel):
     contact_phone: str | None = None
     contact_email: str | None = None
     estimated_headcount: int | None = None
-    estimated_value: float | None = None
+    estimated_value: Money | None = None
     # Fase 46 -- multi-currency. `currency` default "IDR" (perilaku lama
     # tidak berubah kalau tidak diisi); `fx_rate_to_idr` cuma relevan kalau
     # currency bukan IDR, divalidasi di service layer (harus > 0).
-    currency: str = "IDR"
+    currency: CurrencyCode = "IDR"
     fx_rate_to_idr: float | None = None
     stage: LeadStage = LeadStage.lead
     notes: str | None = None
@@ -313,8 +314,8 @@ class LeadCreate(BaseModel):
 class LeadUpdate(BaseModel):
     company_id: UUID | None = None
     estimated_headcount: int | None = None
-    estimated_value: float | None = None
-    currency: str | None = None
+    estimated_value: Money | None = None
+    currency: CurrencyCode | None = None
     fx_rate_to_idr: float | None = None
     stage: LeadStage | None = None
     notes: str | None = None

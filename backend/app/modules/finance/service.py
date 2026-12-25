@@ -1,5 +1,6 @@
 from collections.abc import Sequence
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from uuid import UUID
 
 from fastapi import HTTPException
@@ -9,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.core import errors
 from app.core.database import parse_uuid
-from app.core.money import ZERO, round_rupiah, to_decimal
+from app.core.money import ZERO, format_rupiah, round_rupiah, to_decimal
 from app.core.pagination import paginate, search_filter
 from app.modules import audit
 from app.modules.clients.models import Client
@@ -36,7 +37,13 @@ from app.modules.finance.tax_config import (
     DEFAULT_PPN_RATE,
 )
 from app.modules.hrd.models import Employee
-from app.modules.payroll.models import PayrollRun, PayrollRunStatus, Payslip
+from app.modules.payroll.models import (
+    RELEASED_HOLD_CODE,
+    PayrollRun,
+    PayrollRunStatus,
+    Payslip,
+    PayslipComponent,
+)
 from app.modules.rates.service import get_effective_billing
 from app.modules.recruitment.models import JobOrder, Placement
 
@@ -95,13 +102,18 @@ def select_billing_run(db: Session, client_id: UUID, year: int, month: int) -> P
     (tanpa klien) lebih dulu, lalu run proyek milik klien ini; run proyek
     klien lain tidak pernah dipakai. Di antara kandidat, run final
     didahulukan, lalu yang terbaru dibuat.
+
+    Kecuali bila run proyek klien ini sudah punya slip: karyawannya dilewati
+    run umum (lihat `payroll.generate_slips`), jadi run proyek yang memuat
+    nilai tagihannya.
     """
     runs = list(
         db.execute(
             select(PayrollRun).where(PayrollRun.year == year, PayrollRun.month == month)
         ).scalars()
     )
-    pool = [r for r in runs if r.client_id is None] or [r for r in runs if r.client_id == client_id]
+    own = [r for r in runs if r.client_id == client_id]
+    pool = [r for r in own if r.slips] or [r for r in runs if r.client_id is None] or own
     if not pool:
         return None
     finals = [r for r in pool if r.status == PayrollRunStatus.final]
@@ -140,8 +152,6 @@ def payroll_total_for_run(db: Session, run: PayrollRun, client_id: UUID) -> floa
     Saltab. Run umum: Σ bruto slip karyawan klien (via placement → job order).
     """
     if billed_by_components(run):
-        from app.modules.payroll.models import PayslipComponent
-
         rows = db.execute(select(Payslip.id).where(Payslip.run_id == run.id)).scalars().all()
         if not rows:
             raise HTTPException(
@@ -150,7 +160,11 @@ def payroll_total_for_run(db: Session, run: PayrollRun, client_id: UUID) -> floa
             )
         comps = db.execute(
             select(PayslipComponent.ctype, func.coalesce(func.sum(PayslipComponent.amount), 0))
-            .where(PayslipComponent.payslip_id.in_(rows))
+            # Gaji tertahan yang dicairkan sudah ditagih di periode penahanannya.
+            .where(
+                PayslipComponent.payslip_id.in_(rows),
+                PayslipComponent.code != RELEASED_HOLD_CODE,
+            )
             .group_by(PayslipComponent.ctype)
         ).all()
         totals = {ctype.value: float(amount) for ctype, amount in comps}
@@ -163,7 +177,19 @@ def payroll_total_for_run(db: Session, run: PayrollRun, client_id: UUID) -> floa
         .join(JobOrder, Placement.job_order_id == JobOrder.id)
         .where(Payslip.run_id == run.id, JobOrder.client_id == client_id)
     ).scalar()
-    return float(total or 0)
+    released = db.execute(
+        select(func.coalesce(func.sum(PayslipComponent.amount), 0))
+        .join(Payslip, PayslipComponent.payslip_id == Payslip.id)
+        .join(Employee, Payslip.employee_id == Employee.id)
+        .join(Placement, Employee.placement_id == Placement.id)
+        .join(JobOrder, Placement.job_order_id == JobOrder.id)
+        .where(
+            Payslip.run_id == run.id,
+            JobOrder.client_id == client_id,
+            PayslipComponent.code == RELEASED_HOLD_CODE,
+        )
+    ).scalar()
+    return float(to_decimal(total or 0) - to_decimal(released or 0))
 
 
 def generate_invoice(
@@ -269,8 +295,9 @@ def generate_invoice(
             source_ref_type="invoice",
             source_ref_id=invoice.id,
             entry_date=invoice.issued_date or date.today(),
-            description=f"Invoice {invoice.invoice_no} — {payload.notes or ''}".strip(),
+            description=f"Invoice {invoice.invoice_no} — {payload.notes or ''}".strip()[:500],
             lines=lines,
+            client_dim_id=invoice.client_id,
         )
     except Exception:  # noqa: BLE001 - jurnal tidak boleh memblokir bisnis
         import logging
@@ -313,7 +340,7 @@ def get_invoice(db: Session, invoice_id: str) -> Invoice:
     return _get_invoice(db, invoice_id)
 
 
-def update_invoice(db: Session, invoice_id: str, payload: InvoiceUpdate) -> Invoice:
+def update_invoice(db: Session, invoice_id: str, payload: InvoiceUpdate, user=None) -> Invoice:
     invoice = _get_invoice(db, invoice_id)
     data = payload.model_dump(exclude_unset=True)
     new_status = data.pop("status", None)
@@ -324,13 +351,50 @@ def update_invoice(db: Session, invoice_id: str, payload: InvoiceUpdate) -> Invo
             raise HTTPException(
                 status_code=409, detail="Invoice yang sudah dibayar tidak bisa diubah"
             )
+        if invoice.status == InvoiceStatus.cancelled:
+            raise HTTPException(
+                status_code=409, detail="Invoice yang sudah dibatalkan tidak bisa diaktifkan lagi"
+            )
         if new_status == InvoiceStatus.paid:
             _mark_paid(db, invoice, date.today())
+        elif new_status == InvoiceStatus.cancelled:
+            invoice.status = new_status
+            _reverse_issue_journal(db, user, invoice)
         else:
             invoice.status = new_status
     db.commit()
     db.refresh(invoice)
     return invoice
+
+
+def _reverse_issue_journal(db: Session, user, invoice: Invoice) -> None:
+    """Balik jurnal penerbitan saat invoice dibatalkan; tanpa ini piutang,
+    pendapatan, dan PPN keluaran invoice batal tetap tercatat selamanya."""
+    from app.modules.accounting.models import JournalEntry
+    from app.modules.accounting.service import REVERSAL_EVENT_CODE, reverse_entry
+
+    entry = (
+        db.execute(
+            select(JournalEntry).where(
+                JournalEntry.event_code == "invoice_issued",
+                JournalEntry.source_ref_type == "invoice",
+                JournalEntry.source_ref_id == invoice.id,
+            )
+        )
+        .unique()
+        .scalar_one_or_none()
+    )
+    if entry is None:
+        return
+    already = db.execute(
+        select(JournalEntry.id).where(
+            JournalEntry.event_code == REVERSAL_EVENT_CODE,
+            JournalEntry.source_ref_type == "journal_entry",
+            JournalEntry.source_ref_id == entry.id,
+        )
+    ).first()
+    if already is None:
+        reverse_entry(db, user, str(entry.id), reason=f"Batal {invoice.invoice_no}"[:100])
 
 
 def _mark_paid(db: Session, invoice: Invoice, paid_on: date):
@@ -360,6 +424,7 @@ def _mark_paid(db: Session, invoice: Invoice, paid_on: date):
                 ("1-1100", to_decimal(invoice.total_due), ZERO),
                 ("1-1200", ZERO, to_decimal(invoice.total_due)),
             ],
+            client_dim_id=invoice.client_id,
         )
     except Exception:  # noqa: BLE001
         import logging
@@ -652,7 +717,7 @@ def create_payment_request(
     *,
     user,
     pr_type: str,
-    amount: float,
+    amount: float | Decimal,
     payroll_run_id=None,
     description: str | None = None,
 ) -> PaymentRequest:
@@ -672,8 +737,31 @@ def create_payment_request(
             raise errors.rejection(
                 422, "PR hanya untuk payroll run berstatus final", errors.PR_REQUIRES_FINAL_RUN
             )
-        if amount <= 0:
-            amount = sum(float(s.net_pay) for s in run_ref.slips)
+        net_total = sum((to_decimal(s.net_pay) for s in run_ref.slips), ZERO)
+        requested = to_decimal(
+            db.scalar(
+                select(func.coalesce(func.sum(PaymentRequest.amount), 0)).where(
+                    PaymentRequest.payroll_run_id == run_ref.id,
+                    PaymentRequest.status != PaymentRequestStatus.rejected,
+                )
+            )
+            or 0
+        )
+        # Kosong = sisa yang belum diajukan. Dulu dua PR untuk run yang sama
+        # masing-masing bernilai penuh, sehingga gaji bisa dibayar dua kali.
+        remaining = round_rupiah(net_total) - requested
+        amount = to_decimal(amount) if amount > 0 else remaining
+        if remaining <= 0:
+            raise HTTPException(
+                status_code=409, detail="Seluruh gaji payroll ini sudah diajukan dalam PR lain"
+            )
+        if round_rupiah(amount) > remaining:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Nominal melebihi sisa yang belum diajukan ({format_rupiah(remaining)})",
+            )
+    if amount <= 0:
+        raise HTTPException(status_code=422, detail="Nominal PR harus lebih dari 0")
     pr = PaymentRequest(
         pr_number="",
         pr_type=pr_type,

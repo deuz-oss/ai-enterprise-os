@@ -281,7 +281,10 @@ def parse_import_text(db: Session, text: str) -> tuple[list[ParsedRow], list[Imp
             clock_out = _parse_datetime((row.get("clock_out") or "").strip(), record_date)
             status = _parse_status((row.get("status") or "").strip())
             overtime_raw = (row.get("overtime_hours") or "").strip() or "0"
-            overtime = int(float(overtime_raw))
+            try:
+                overtime = int(float(overtime_raw))
+            except OverflowError:  # "inf"
+                raise ValueError(f"overtime_hours bukan angka: '{overtime_raw}'") from None
             if overtime < 0:
                 raise ValueError("Jam lembur negatif")
             parsed.append(

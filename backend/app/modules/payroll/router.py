@@ -7,6 +7,7 @@ from app.core.ratelimit import get_limiter
 from app.core.security import get_current_user, require_active_subscription, require_roles
 from app.core.tenancy import get_request_meta
 from app.modules.payroll import service
+from app.modules.payroll.models import SalaryHoldStatus
 from app.modules.payroll.schemas import (
     AttendanceOut,
     AttendanceUpsert,
@@ -21,6 +22,8 @@ from app.modules.payroll.schemas import (
     SalaryHoldCreate,
     SalaryHoldOut,
     SaltabComponentCreate,
+    SaltabComponentUpdate,
+    SendSaltabIn,
     TaxPreviewIn,
 )
 
@@ -41,7 +44,11 @@ router = APIRouter(
 
 
 @router.get("/attendance", response_model=list[AttendanceOut])
-def list_attendance(year: int = Query(...), month: int = Query(...), db: Session = Depends(get_db)):
+def list_attendance(
+    year: int = Query(..., ge=2000, le=2100),
+    month: int = Query(..., ge=1, le=12),
+    db: Session = Depends(get_db),
+):
     return service.list_attendance(db, year=year, month=month)
 
 
@@ -118,15 +125,12 @@ def saltab_view(
 @router.patch("/saltab/components/{component_id}", response_model=dict)
 def override_saltab_component(
     component_id: str,
-    payload: dict,
+    payload: SaltabComponentUpdate,
     db: Session = Depends(get_db),
     user=Depends(get_current_user),
 ):
     """Override manual nominal komponen; agregat slip dihitung ulang + audit."""
-    from app.modules.payroll.schemas import SaltabComponentUpdate
-
-    data = SaltabComponentUpdate(**payload)
-    comp, slip = service.update_saltab_component(db, user, component_id, data.amount)
+    comp, slip = service.update_saltab_component(db, user, component_id, payload.amount)
     return {
         "id": str(comp.id),
         "amount": float(comp.amount),
@@ -188,7 +192,7 @@ def create_salary_hold(
 @router.get("/employees/{employee_id}/holds", response_model=list[SalaryHoldOut])
 def list_salary_holds(
     employee_id: str,
-    status_filter: str | None = Query(None, alias="status"),
+    status_filter: SalaryHoldStatus | None = Query(None, alias="status"),
     db: Session = Depends(get_db),
 ):
     return service.list_salary_holds(db, employee_id, status_filter)
@@ -250,13 +254,10 @@ def export_saltab_pdf(run_id: str, db: Session = Depends(get_db)):
 
 
 @router.post("/runs/{run_id}/send-to-client", status_code=204)
-def send_saltab_to_client(run_id: str, payload: dict, db: Session = Depends(get_db)):
+def send_saltab_to_client(run_id: str, payload: SendSaltabIn, db: Session = Depends(get_db)):
     """Kirim manual Saltab ke email klien -- Fase 23 butir 4. Email penerima
     diisi manual di body (`recipient_email`), bukan diambil otomatis."""
-    recipient_email = (payload.get("recipient_email") or "").strip()
-    if not recipient_email:
-        raise HTTPException(status_code=422, detail="recipient_email wajib diisi")
-    service.send_saltab_to_client(db, run_id, recipient_email)
+    service.send_saltab_to_client(db, run_id, str(payload.recipient_email))
 
 
 @router.get("/runs/{run_id}/bukti-potong/{employee_id}/pdf")

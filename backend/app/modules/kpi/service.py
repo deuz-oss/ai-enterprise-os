@@ -75,6 +75,7 @@ from app.modules.kpi.schemas import (
 from app.modules.notifications.service import notify
 from fastapi import HTTPException, status
 from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 _JAKARTA = ZoneInfo("Asia/Jakarta")
@@ -132,7 +133,15 @@ def get_settings(db: Session) -> KpiSettings:
             visibility=KpiVisibility.all,
         )
         db.add(row)
-        db.commit()
+        try:
+            db.commit()
+        except IntegrityError:
+            # Request paralel lain sudah membuat baris pengaturan tenant ini.
+            db.rollback()
+            row = db.execute(select(KpiSettings)).scalars().first()
+            if row is None:
+                raise
+            return row
         db.refresh(row)
     return row
 
@@ -532,6 +541,11 @@ def _can_edit(ctx: Ctx, o: KpiObjective, period: KpiPeriod) -> bool:
     return ctx.is_admin or _is_head(ctx, o.department_id)
 
 
+def _require_open(period: KpiPeriod) -> None:
+    if period.is_closed:
+        raise _bad("Periode KPI sudah ditutup")
+
+
 def _require_edit(ctx: Ctx, o: KpiObjective, period: KpiPeriod) -> None:
     if period.is_closed:
         raise _bad("Periode KPI sudah ditutup")
@@ -622,7 +636,13 @@ def update_item(db: Session, ctx: Ctx, item_id: UUID, payload: ItemUpdate) -> UU
     if data.get("pic_user_id"):
         _validate_people(db, {data["pic_user_id"]})
     _apply_item(item, data)
-    if o.status == ObjectiveStatus.returned and item.review_status == ItemReviewStatus.revise:
+    # Berlaku juga untuk butir yang sudah disetujui: isinya bukan lagi yang
+    # direview koordinator, jadi harus dilihat ulang.
+    if (
+        data
+        and o.status == ObjectiveStatus.returned
+        and item.review_status != ItemReviewStatus.pending
+    ):
         item.review_status = ItemReviewStatus.pending
     db.commit()
     return o.id
@@ -732,6 +752,7 @@ def review(db: Session, ctx: Ctx, objective_id: UUID, payload: ReviewDecisionIn)
     period = _period(db, o.period_id)
     if not ctx.is_coordinator:
         raise _forbidden("Hanya koordinator KPI yang mereview pengajuan")
+    _require_open(period)
     if o.status != ObjectiveStatus.submitted:
         raise _bad("Sasaran ini tidak sedang menunggu review koordinator")
     items = {i.id: i for i in _items(db, [o.id])}
@@ -784,6 +805,7 @@ def lock(db: Session, ctx: Ctx, objective_id: UUID) -> UUID:
     period = _period(db, o.period_id)
     if not ctx.is_director:
         raise _forbidden("Hanya direksi yang mengunci KPI")
+    _require_open(period)
     if o.status != ObjectiveStatus.reviewed:
         raise _bad("KPI baru bisa dikunci setelah direview koordinator")
     o.status = ObjectiveStatus.locked
@@ -809,6 +831,7 @@ def director_return(db: Session, ctx: Ctx, objective_id: UUID, note: str | None)
     o = _objective(db, objective_id)
     if not ctx.is_director:
         raise _forbidden("Hanya direksi yang bisa langkah ini")
+    _require_open(_period(db, o.period_id))
     note = (note or "").strip()
     if not note:
         raise _bad("Tulis alasan supaya head tahu apa yang perlu diubah")
@@ -1425,6 +1448,7 @@ def approve_review(db: Session, ctx: Ctx, period_id: UUID, dept_id: UUID, quarte
     if not ctx.is_director:
         raise _forbidden("Hanya direksi yang menyetujui skor kuartal")
     period = _period(db, period_id)
+    _require_open(period)
     r = _get_or_create_review(db, period_id, dept_id, quarter)
     if r.status == ReviewStatus.approved:
         raise _bad("Skor kuartal ini sudah disetujui")

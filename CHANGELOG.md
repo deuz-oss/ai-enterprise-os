@@ -6,6 +6,27 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/id/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed — Audit menyeluruh 2026-12-25
+
+Sumber: pembacaan seluruh modul backend, uji acak seluruh endpoint di PostgreSQL, dan penelusuran 26 halaman di browser sebagai admin, HR, dan karyawan. Tanpa migrasi. Tes: `backend/tests/test_audit_2026_12_25.py`.
+
+- **Tanggal "hari ini" selalu WIB.** Server berjalan di UTC, sehingga sebelum pukul 07.00 WIB absen masuk, jatuh tempo, dan tanggal jurnal tercatat di hari sebelumnya.
+- **Akuntansi:** neraca memakai tanda yang benar untuk akun kontra; arus kas tidak langsung menghitung semua akun ekuitas dan akumulasi penyusutan; buku besar menampilkan saldo awal tahun; transaksi kas/bank, tagihan, aset, dan penyusutan di periode tertutup ditolak (dulu tersimpan tanpa jurnal); penyusutan tidak bisa dobel atau mendahului tanggal perolehan, dan bulan terakhir mengambil sisa; pecahan rupiah dibulatkan supaya jurnal selalu seimbang; baris rekening koran yang diabaikan bisa dikembalikan ("Batal abaikan").
+- **Form transfer antar rekening** menyebut jelas rekening tujuan dan rekening asal, dan keduanya wajib.
+- **Invoice & payment request:** hold gaji yang sudah dilepas tidak ditagihkan dua kali; run payroll klien sendiri diutamakan; membatalkan invoice membalik jurnalnya; invoice batal tidak bisa dihidupkan lagi; total payment request tidak bisa melebihi sisa run.
+- **Payroll:** karyawan yang sudah punya slip di run lain pada periode yang sama tidak digaji dua kali; jurnal finalisasi menangani hold yang dilepas dan PPh 21 negatif; kirim saltab tanpa SMTP kini gagal dengan pesan jelas (dulu tampak berhasil).
+- **Rekrutmen:** job order menjadi `filled` saat kuota terpenuhi dan terbuka lagi bila karyawan batal; offering tidak bisa dikirim untuk placement yang sudah selesai; nomor karyawan/job order tidak terpakai ulang setelah ada yang dihapus; lamaran publik dengan email milik kandidat lain hanya mengisi data yang kosong.
+- **CRM:** quotation baru tidak memundurkan tahap lead; agreement hanya berstatus terkirim bila e-sign berhasil; impor CSV lead yang gagal tidak meninggalkan data setengah jadi.
+- **KPI:** periode tertutup juga menolak review dan penguncian; mengubah butir yang sudah direview mengembalikannya ke antrean.
+- **Absensi:** nilai lembur tidak masuk akal ditolak; absen masuk melengkapi baris lembur yang sudah ada.
+- **Chat:** `@Budi tolong cek` dan `@channel tolong cek` kini mengenali orangnya; menulis alamat email tidak lagi memberi notifikasi ke semua orang berdomain sama; karyawan bisa memanggil `@AEOS`; balasan wajib ke pesan di channel yang sama.
+- **Sinkron Google:** menyinkronkan satu lead tidak lagi memotong riwayat email dan jadwal lead berikutnya.
+- **Dashboard:** kontrak yang sudah diperpanjang dan invoice batal tidak ikut dihitung; slip yang belum final tidak terlihat karyawan; halaman tidak lagi memanggil endpoint staf sebelum profil termuat.
+- **Validasi:** angka, tanggal, dan teks di luar batas mendapat 422 dengan pesan, bukan galat 500; pelanggaran batasan database menjadi 409/422 (`app/core/db_errors.py`).
+- **Email pengembalian dokumen HR** tidak lagi berisi satu alamat bawaan untuk semua tenant: kosong sampai diisi di Pengaturan Email Dokumen HR (halaman Job Order), dan surat penawaran/kontrak ditolak dikirim selama masih kosong. Nilai yang sudah tersimpan tidak diubah.
+- **KPI:** permintaan bersamaan pertama ke pengaturan KPI tidak lagi gagal.
+- **Dependensi frontend:** `npm audit fix` untuk paket yang bisa diperbarui tanpa perubahan besar.
+
 ### Added — Audit 2026-11-11 Phase 3-6 (lanjutan): pencarian server, aksi massal, Payroll mobile, wallet Decimal, Xendit, AI gaji & absensi
 
 Sumber: `docs/design/FULL_AUDIT-2026-11-11.md` §8, §10, C10, Top-20 #8, §15 #3 dan #4.

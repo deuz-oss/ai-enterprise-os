@@ -204,9 +204,7 @@ def close_period(
     db: Session, user, year: int, month: int, note: str | None = None
 ) -> AccountingPeriod:
     memorial_count = db.scalar(
-        select(func.count(JournalEntry.id))
-        .join(JournalLine, JournalLine.entry_id == JournalEntry.id)
-        .where(
+        select(func.count(JournalEntry.id)).where(
             func.extract("year", JournalEntry.entry_date) == year,
             func.extract("month", JournalEntry.entry_date) == month,
             JournalEntry.status == JournalEntryStatus.memorial,
@@ -771,7 +769,12 @@ def ledger(db: Session, account_code: str, year: int):
         .order_by(JournalEntry.entry_date, JournalEntry.created_at)
     )
     lines = []
-    balance = 0.0
+    opening = 0.0
+    if group in BALANCE_GROUPS:
+        # Akun neraca membawa saldo tahun sebelumnya; akun laba rugi mulai 0.
+        debit, credit = _posted_totals(db, date(year - 1, 12, 31)).get(account_code, (0.0, 0.0))
+        opening = round(debit - credit if normal_debit else credit - debit, 2)
+    balance = opening
     for line, entry in db.execute(stmt).unique().all():
         delta = (
             float(line.debit) - float(line.credit)
@@ -790,7 +793,13 @@ def ledger(db: Session, account_code: str, year: int):
                 "balance": round(balance, 2),
             }
         )
-    return {"account": account_code, "account_name": name, "year": year, "lines": lines}
+    return {
+        "account": account_code,
+        "account_name": name,
+        "year": year,
+        "opening_balance": opening,
+        "lines": lines,
+    }
 
 
 def income_statement(
@@ -835,8 +844,8 @@ def income_statement(
     )
 
 
-def balance_sheet(db: Session, as_of: str) -> BalanceSheet:
-    as_of_date = date.fromisoformat(as_of)
+def balance_sheet(db: Session, as_of: date) -> BalanceSheet:
+    as_of_date = as_of
     totals = _posted_totals(db, as_of_date)
     by_code, group_of = _coa_maps(db)
     _ensure_legacy_codes(totals, by_code)
@@ -870,7 +879,7 @@ def balance_sheet(db: Session, as_of: str) -> BalanceSheet:
         if group in REVENUE_GROUPS:
             net += credit - debit
         elif group in EXPENSE_GROUPS:
-            net += debit - credit
+            net -= debit - credit
     net_income = round(net, 2)
     equity.total = round(equity.total + net_income, 2)
 

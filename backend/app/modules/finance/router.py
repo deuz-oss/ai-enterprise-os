@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, Query, Response, status
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -15,6 +15,7 @@ from app.modules.finance import service
 from app.modules.finance.models import InvoiceStatus, PaymentRequestStatus
 from app.modules.finance.schemas import (
     AgingRow,
+    ApprovalChainIn,
     CashFlowCreate,
     CashFlowOut,
     CashFlowSummary,
@@ -22,6 +23,8 @@ from app.modules.finance.schemas import (
     InvoiceOut,
     InvoiceReconciliationOut,
     InvoiceUpdate,
+    PaymentRequestCreate,
+    PaymentRequestRejectIn,
     ReminderDraftOut,
     TaxInvoiceReplace,
     TaxInvoiceSet,
@@ -53,7 +56,7 @@ def list_payment_requests(
     status_filter: PaymentRequestStatus | None = Query(None, alias="status"),
     pr_type: str | None = Query(None),
     limit: int = Query(200, ge=1, le=1000),
-    offset: int = Query(0, ge=0),
+    offset: int = Query(0, ge=0, le=1_000_000_000),
     db: Session = Depends(get_db),
 ):
     rows, total = service.list_payment_requests_detail(
@@ -71,35 +74,33 @@ def get_approval_chain(db: Session = Depends(get_db), user=Depends(get_current_u
 
 @pr_router.put("/approval-chain")
 def set_approval_chain(
-    payload: dict, db: Session = Depends(get_db), user=Depends(get_current_user)
+    payload: ApprovalChainIn,
+    db: Session = Depends(get_db),
+    user=Depends(get_current_user),
 ):
     """Ganti rantai approval PR tenant (admin/management).
 
     Payload: `{"steps": [{"approver_role": "management"}, {"approver_id": "..."}]}`.
     """
-    raw = payload.get("steps") if isinstance(payload, dict) else None
-    if raw is not None and not isinstance(raw, list):
-        raise HTTPException(status_code=422, detail="steps harus berupa daftar")
-    chain = service.set_approval_chain(db, user=user, steps=raw or [])
+    steps = [step.model_dump() for step in payload.steps or []]
+    chain = service.set_approval_chain(db, user=user, steps=steps)
     return {"steps": chain}
 
 
 @pr_router.post("", status_code=201)
 def create_payment_request(
-    payload: dict,
+    payload: PaymentRequestCreate,
     db: Session = Depends(get_db),
     user=Depends(get_current_user),
 ):
     """Ops (proyek) / HR (internal) mengajukan PR dari payroll run final."""
-
-    desc = payload.get("description")
     pr = service.create_payment_request(
         db,
         user=user,
-        pr_type=str(payload.get("pr_type") or "internal"),
-        amount=float(payload.get("amount") or 0),
-        payroll_run_id=payload.get("payroll_run_id") or None,
-        description=desc if isinstance(desc, str) else None,
+        pr_type=payload.pr_type,
+        amount=payload.amount or 0,
+        payroll_run_id=payload.payroll_run_id,
+        description=payload.description,
     )
     return {"id": str(pr.id), "pr_number": pr.pr_number, "status": pr.status.value}
 
@@ -113,12 +114,12 @@ def approve_pr(pr_id: UUID, db: Session = Depends(get_db), user=Depends(get_curr
 @pr_router.post("/{pr_id}/reject")
 def reject_pr(
     pr_id: UUID,
-    payload: dict,
+    payload: PaymentRequestRejectIn,
     db: Session = Depends(get_db),
     user=Depends(get_current_user),
 ):
     pr = service.decide_payment_request(
-        db, user=user, pr_id=str(pr_id), approved=False, note=(payload or {}).get("note")
+        db, user=user, pr_id=str(pr_id), approved=False, note=payload.note
     )
     return {"id": str(pr.id), "status": pr.status.value}
 
@@ -171,8 +172,13 @@ def get_invoice(invoice_id: str, db: Session = Depends(get_db)):
 
 
 @router.patch("/invoices/{invoice_id}", response_model=InvoiceOut)
-def update_invoice(invoice_id: str, payload: InvoiceUpdate, db: Session = Depends(get_db)):
-    return service.update_invoice(db, invoice_id, payload)
+def update_invoice(
+    invoice_id: str,
+    payload: InvoiceUpdate,
+    db: Session = Depends(get_db),
+    user=Depends(get_current_user),
+):
+    return service.update_invoice(db, invoice_id, payload, user)
 
 
 # ---------- Faktur Pajak DJP — PRD v3.0 Finance & Accounting ----------
@@ -232,14 +238,18 @@ def tax_invoice_pdf(invoice_id: str, db: Session = Depends(get_db)):
 
 @router.get("/cashflow", response_model=list[CashFlowOut])
 def list_cashflow(
-    year: int | None = Query(None), month: int | None = Query(None), db: Session = Depends(get_db)
+    year: int | None = Query(None, ge=2000, le=2100),
+    month: int | None = Query(None, ge=1, le=12),
+    db: Session = Depends(get_db),
 ):
     return service.list_cashflow(db, year=year, month=month)
 
 
 @router.get("/cashflow/summary", response_model=CashFlowSummary)
 def cashflow_summary(
-    year: int = Query(...), month: int | None = Query(None), db: Session = Depends(get_db)
+    year: int = Query(..., ge=2000, le=2100),
+    month: int | None = Query(None, ge=1, le=12),
+    db: Session = Depends(get_db),
 ):
     return service.cashflow_summary(db, year=year, month=month)
 

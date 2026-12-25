@@ -1,3 +1,5 @@
+from datetime import date
+
 from fastapi import APIRouter, Depends, File, Query, Response, UploadFile, status
 from sqlalchemy.orm import Session
 
@@ -5,13 +7,16 @@ from app.core.database import get_db
 from app.core.pagination import SEARCH_MAX_LEN, PageParams, set_total
 from app.core.permissions import ACCOUNTING_ROLES
 from app.core.security import get_current_user, require_roles
+from app.core.validation import Month, Year
 from app.modules.accounting import service
 from app.modules.accounting.models import JournalEntryStatus
 from app.modules.accounting.schemas import (
     AccountCreate,
     AccountOut,
     AccountUpdate,
+    AskReportIn,
     BalanceSheet,
+    CategorizeBillIn,
     IncomeStatement,
     JournalEntryIn,
     JournalEntryOut,
@@ -60,8 +65,8 @@ def list_periods(db: Session = Depends(get_db)):
 
 @router.post("/periods/{year}/{month}/close", response_model=PeriodOut)
 def close_period(
-    year: int,
-    month: int,
+    year: Year,
+    month: Month,
     db: Session = Depends(get_db),
     user=Depends(get_current_user),
 ):
@@ -70,7 +75,7 @@ def close_period(
 
 @router.post("/periods/{year}/{month}/reopen")
 def reopen_period(
-    year: int, month: int, db: Session = Depends(get_db), user=Depends(get_current_user)
+    year: Year, month: Month, db: Session = Depends(get_db), user=Depends(get_current_user)
 ):
     service.reopen_period(db, user, year, month)
     return {"status": "open", "period": f"{month}/{year}"}
@@ -145,19 +150,21 @@ def delete_memorial_entry(entry_id: str, db: Session = Depends(get_db)):
 
 
 @router.get("/ledger/{account_code}")
-def ledger(account_code: str, year: int = Query(...), db: Session = Depends(get_db)):
+def ledger(
+    account_code: str, year: int = Query(..., ge=2000, le=2100), db: Session = Depends(get_db)
+):
     """Buku besar satu akun dengan saldo berjalan (hanya jurnal posted)."""
     return service.ledger(db, account_code, year=year)
 
 
 @router.get("/trial-balance", response_model=list[TrialBalanceRow])
-def trial_balance(year: int = Query(...), db: Session = Depends(get_db)):
+def trial_balance(year: int = Query(..., ge=2000, le=2100), db: Session = Depends(get_db)):
     return service.trial_balance(db, year=year)
 
 
 @router.get("/reports/income-statement", response_model=IncomeStatement)
 def income_statement(
-    year: int = Query(...),
+    year: int = Query(..., ge=2000, le=2100),
     month: int | None = Query(None, ge=1, le=12),
     db: Session = Depends(get_db),
 ):
@@ -166,14 +173,14 @@ def income_statement(
 
 @router.get("/reports/balance-sheet", response_model=BalanceSheet)
 def balance_sheet(
-    as_of: str = Query(..., description="Format YYYY-MM-DD"), db: Session = Depends(get_db)
+    as_of: date = Query(..., description="Format YYYY-MM-DD"), db: Session = Depends(get_db)
 ):
     return service.balance_sheet(db, as_of=as_of)
 
 
 @router.get("/reports/profit-by-client")
 def profit_by_client(
-    year: int = Query(...),
+    year: int = Query(..., ge=2000, le=2100),
     month: int | None = Query(None, ge=1, le=12),
     db: Session = Depends(get_db),
 ):
@@ -188,7 +195,7 @@ from app.modules.accounting import ai_accounting  # noqa: E402
 
 @router.get("/ai/close-checklist")
 def close_checklist(
-    year: int = Query(...),
+    year: int = Query(..., ge=2000, le=2100),
     month: int = Query(..., ge=1, le=12),
     db: Session = Depends(get_db),
 ):
@@ -198,7 +205,7 @@ def close_checklist(
 
 @router.get("/ai/anomalies")
 def detect_anomalies(
-    year: int = Query(...),
+    year: int = Query(..., ge=2000, le=2100),
     month: int = Query(..., ge=1, le=12),
     db: Session = Depends(get_db),
 ):
@@ -208,7 +215,7 @@ def detect_anomalies(
 
 @router.get("/ai/executive-summary")
 def executive_summary(
-    year: int = Query(...),
+    year: int = Query(..., ge=2000, le=2100),
     month: int | None = Query(None, ge=1, le=12),
     db: Session = Depends(get_db),
 ):
@@ -217,28 +224,17 @@ def executive_summary(
 
 
 @router.post("/ai/categorize-bill")
-def categorize_bill(payload: dict, db: Session = Depends(get_db)):
+def categorize_bill(payload: CategorizeBillIn, db: Session = Depends(get_db)):
     """Saran COA untuk bill baru berdasarkan riwayat & keyword."""
-    vendor = str((payload or {}).get("vendor_name") or "")
-    if not vendor.strip():
-        from fastapi import HTTPException
-
-        raise HTTPException(status_code=422, detail="vendor_name wajib diisi")
     return ai_accounting.suggest_bill_category(
-        db, vendor_name=vendor, description=(payload or {}).get("description")
+        db, vendor_name=payload.vendor_name, description=payload.description
     )
 
 
 @router.post("/ai/ask")
-def ask_report(payload: dict, db: Session = Depends(get_db)):
+def ask_report(payload: AskReportIn, db: Session = Depends(get_db)):
     """Tanya laporan — jawaban berbasis pre-computed data terverifikasi."""
-    question = str((payload or {}).get("question") or "").strip()
-    if not question:
-        from fastapi import HTTPException
-
-        raise HTTPException(status_code=422, detail="Pertanyaan wajib diisi")
-    year = (payload or {}).get("year")
-    return ai_accounting.ask_report(db, question=question, year=int(year) if year else None)
+    return ai_accounting.ask_report(db, question=payload.question, year=payload.year)
 
 
 @router.post("/ai/ocr-bill")

@@ -194,9 +194,10 @@ def test_offering_letter_pdf_dan_esign_sandbox(client):
     "Offering" cuma PATCH status candidate, tanpa surat penawaran & esign
     sungguhan.
     """
-    from tests.test_esign import _sandbox_settings
+    from tests.test_esign import RETURN_EMAILS, _sandbox_settings, _set_return_emails
 
     headers = _auth_header(client)
+    _set_return_emails(client, headers)
     cid = _client_id(client, headers)
     jo_id = _create_jo(client, headers, cid)
     cand_id = _create_candidate(client, headers)
@@ -246,12 +247,12 @@ def test_offering_letter_pdf_dan_esign_sandbox(client):
     # sekali (sandbox esign cuma simulasi lokal, Privy cuma upload dokumen
     # tanpa email kita sendiri) -- sekarang harus benar-benar terkirim lewat
     # SMTP kita, lampiran PDF, dan menyebut email tujuan pengembalian surat
-    # yang sudah ditandatangani (default "brian.fahmi@spcgroup.co.id").
+    # yang sudah ditandatangani.
     assert send_email.call_count == 1
     args, kwargs = send_email.call_args
     assert args[0] == "andi@example.com"
     assert kwargs["attachment_bytes"][:4] == b"%PDF"
-    assert "brian.fahmi@spcgroup.co.id" in args[2]
+    assert RETURN_EMAILS in args[2]
 
     cand = client.get(f"/api/v1/recruitment/candidates/{cand_id}", headers=headers).json()
     assert cand["status"] == "offered"
@@ -327,21 +328,20 @@ def test_send_offering_gagal_tanpa_smtp(client):
 
 def test_hr_document_settings_default_dan_update(client):
     """Konfigurasi per-tenant email tujuan pengembalian dokumen HR (surat
-    penawaran, kontrak kerja) -- default awal disengaja diisi (bukan
-    kosong) supaya tenant yang belum sempat mengatur tetap punya nilai
-    masuk akal, tapi tetap bisa diubah."""
+    penawaran, kontrak kerja) -- kosong sampai tenant mengisinya sendiri,
+    supaya dokumen satu perusahaan tidak diarahkan ke perusahaan lain."""
     headers = _auth_header(client)
 
     default = client.get("/api/v1/recruitment/hr-document-settings", headers=headers)
     assert default.status_code == 200
-    assert default.json()["return_emails"] == "brian.fahmi@spcgroup.co.id"
+    assert default.json()["return_emails"] == ""
 
     updated = client.put(
         "/api/v1/recruitment/hr-document-settings",
         headers=headers,
-        json={"return_emails": "hrd.documents@spcgroup.co.id, operation@spcgroup.co.id"},
+        json={"return_emails": "hrd@example.com, ops@example.com"},
     )
-    expected = "hrd.documents@spcgroup.co.id, operation@spcgroup.co.id"
+    expected = "hrd@example.com, ops@example.com"
     assert updated.status_code == 200
     assert updated.json()["return_emails"] == expected
 
@@ -349,11 +349,45 @@ def test_hr_document_settings_default_dan_update(client):
     assert again.json()["return_emails"] == expected
 
 
-def test_offering_summary_pipeline(client):
-    """Widget "Offering" di Recruitment — GET /recruitment/placements/offering-summary."""
+def test_send_offering_ditolak_sebelum_email_pengembalian_diisi(client):
+    from app.core.config import get_settings
+
     from tests.test_esign import _sandbox_settings
 
     headers = _auth_header(client)
+    jo_id = _create_jo(client, headers, _client_id(client, headers))
+    cand_id = _create_candidate(client, headers)
+    pid = client.post(
+        "/api/v1/recruitment/placements",
+        headers=headers,
+        json={"candidate_id": cand_id, "job_order_id": jo_id},
+    ).json()["id"]
+    with _sandbox_settings(), patch.object(get_settings(), "smtp_host", "smtp.test.local"):
+        resp = client.post(
+            f"/api/v1/recruitment/placements/{pid}/offering",
+            headers=headers,
+            json={
+                "signer_name": "Andi",
+                "signer_email": "andi@example.com",
+                "offered_salary": 5_200_000,
+            },
+        )
+    assert resp.status_code == 422
+    assert "Email pengembalian dokumen HR belum diisi" in resp.json()["detail"]
+    # Penolakan tidak boleh meninggalkan perubahan setengah jadi.
+    row = client.get(
+        "/api/v1/recruitment/placements", headers=headers, params={"candidate_id": cand_id}
+    ).json()[0]
+    assert row["offered_salary"] is None
+    assert row["status"] != "hired"
+
+
+def test_offering_summary_pipeline(client):
+    """Widget "Offering" di Recruitment — GET /recruitment/placements/offering-summary."""
+    from tests.test_esign import _sandbox_settings, _set_return_emails
+
+    headers = _auth_header(client)
+    _set_return_emails(client, headers)
     cid = _client_id(client, headers)
     jo_id = _create_jo(client, headers, cid, title="Teller")
     cand_id = _create_candidate(client, headers, name="Rina Wulandari")

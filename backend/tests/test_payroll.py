@@ -288,13 +288,27 @@ def test_send_saltab_to_client_email(client):
     """Fase 23 butir 4 -- tombol kirim manual, email penerima diisi manual."""
     from unittest.mock import patch
 
+    from app.core.config import get_settings
+
     headers = _auth_header(client)
     _create_employee(client, headers, name="Saltab Karyawan")
     run = _create_run(client, headers, year=2026, month=10)
     generated = client.post(f"/api/v1/payroll/runs/{run['id']}/generate", headers=headers, json={})
     assert generated.status_code == 201, generated.text
 
-    with patch("app.modules.notifications.service.send_raw_email_with_attachment") as send:
+    # Tanpa SMTP: ditolak jelas, bukan "terkirim" palsu.
+    resp = client.post(
+        f"/api/v1/payroll/runs/{run['id']}/send-to-client",
+        headers=headers,
+        json={"recipient_email": "klien@contoh.co.id"},
+    )
+    assert resp.status_code == 422
+    assert "SMTP belum dikonfigurasi" in resp.json()["detail"]
+
+    with (
+        patch.object(get_settings(), "smtp_host", "smtp.example.com"),
+        patch("app.modules.notifications.service.send_raw_email_with_attachment") as send,
+    ):
         resp = client.post(
             f"/api/v1/payroll/runs/{run['id']}/send-to-client",
             headers=headers,

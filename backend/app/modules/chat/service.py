@@ -37,7 +37,9 @@ STAFF_ROLES = {
     "operations",
 }
 
-_MENTION_RE = re.compile(r"@([^\s@]+(?:\s+[^\s@]+)?)")
+# `@` di tengah kata (alamat email) bukan mention: tanpa lookbehind, menulis
+# "x@perusahaan.com" memberi tahu semua user berdomain itu.
+_MENTION_RE = re.compile(r"(?<![\w.+-])@([^\s@]+(?:\s+[^\s@]+)?)")
 _MENTION_TRAILING_PUNCT_RE = re.compile(r"[.,!?;:]+$")
 
 
@@ -48,7 +50,31 @@ def _extract_mention_tokens(content: str) -> list[str]:
     nama asli user -- regresi nyata: "@Nama Dua Kata, ..." tidak pernah
     match walau usernya persis ada, ketahuan lewat tes notifikasi mention."""
     raw_mentions = _MENTION_RE.findall(content)
-    return [_MENTION_TRAILING_PUNCT_RE.sub("", m.strip()) for m in raw_mentions]
+    tokens = (_MENTION_TRAILING_PUNCT_RE.sub("", m.strip()) for m in raw_mentions)
+    # Token kosong ("@!") cocok dengan nama siapa pun -> dibuang.
+    return [t for t in tokens if t]
+
+
+_BROADCAST_MENTIONS = ("channel", "here", "all")
+
+
+def _first_word(token: str) -> str:
+    return _MENTION_TRAILING_PUNCT_RE.sub("", token.split()[0]).lower()
+
+
+def _match_mention(token: str, people: list[tuple[str, str, str]]) -> list[str]:
+    """Id orang yang dimaksud `token`; `people` = (id, nama, email).
+
+    Token menangkap sampai dua kata supaya "Nama Belakang" cocok, tetapi kata
+    kedua sering hanya lanjutan kalimat ("@Budi tolong cek"). Karena itu bila
+    dua kata tidak cocok, coba kata pertamanya saja."""
+    for name in dict.fromkeys((token.strip().lower(), _first_word(token))):
+        if not name:
+            continue
+        hits = [uid for uid, full, email in people if name in full.lower() or name in email.lower()]
+        if hits:
+            return hits
+    return []
 
 
 def _is_member(db: Session, channel_id, user_id) -> bool:
@@ -285,16 +311,14 @@ def _resolve_mention_target_ids(
     audience_uuids = [uid for aid in audience_ids if (uid := parse_uuid(aid)) is not None]
     users = list(db.execute(select(User).where(User.id.in_(audience_uuids))).scalars())
 
+    people = [(str(u.id), u.full_name or "", u.email or "") for u in users]
     targets: set[str] = set()
     broadcast_all = False
     for raw in raw_mentions:
-        name = raw.strip().lower()
-        if name in ("channel", "here", "all"):
+        if _first_word(raw) in _BROADCAST_MENTIONS:
             broadcast_all = True
             continue
-        for u in users:
-            if name in (u.full_name or "").lower() or name in (u.email or "").lower():
-                targets.add(str(u.id))
+        targets.update(_match_mention(raw, people))
     if broadcast_all:
         targets.update(audience_ids)
     targets.discard(str(exclude_user_id))
@@ -593,6 +617,10 @@ def send_message(
         raise HTTPException(status_code=422, detail="Pesan tidak boleh kosong")
     _validate_mentions(db, user, str(ch.id), content)
     files = _claim_pending_files(db, user=user, channel=ch, file_ids=file_ids)
+    if parent_id:
+        parent = db.get(ChatMessage, _parse(parent_id))
+        if parent is None or parent.channel_id != ch.id or parent.deleted_at is not None:
+            raise HTTPException(status_code=404, detail="Pesan yang dibalas tidak ditemukan")
     msg = ChatMessage(
         channel_id=ch.id,
         sender_id=parse_uuid(str(user.id)),
@@ -1567,17 +1595,28 @@ def _validate_mentions(db: Session, user, channel_id: str, content: str) -> None
     scope = resolve_directory_scope(db, user)
     if scope.all_tenant:
         return
-    allowed = {u["id"]: u for u in map(_user_dict, _users_in_scope(db, scope, "", 1000))}
+    from app.modules.auth.models import User
+
+    allowed: list[tuple[str, str, str]] = []
+    outside: list[str] = []
+    for uid, full, email in db.execute(
+        select(User.id, User.full_name, User.email).where(
+            User.tenant_id == user.tenant_id, User.is_active.is_(True)
+        )
+    ):
+        if scope.can_see(uid):
+            allowed.append((str(uid), full or "", email or ""))
+        else:
+            outside.append(f"{full or ''} {email or ''}".lower())
     # Juga izinkan @channel/@here untuk karyawan (broadcast)
     for raw in mentions:
-        name = raw.strip().lower()
-        if name in ("channel", "here", "all"):
+        # @AEOS adalah asisten, bukan orang: selalu boleh dipanggil.
+        if _first_word(raw) in (*_BROADCAST_MENTIONS, "aeos"):
             continue
-        # Cari user dengan nama mengandung mention
-        matched = [
-            u
-            for u in allowed.values()
-            if name in u["full_name"].lower() or name in u["email"].lower()
-        ]  # noqa: E501
-        if not matched:
+        full_token = raw.strip().lower()
+        in_scope = any(full_token in n.lower() or full_token in e.lower() for _, n, e in allowed)
+        # Nama lengkap orang di luar scope tidak boleh lolos hanya karena kata
+        # pertamanya sama dengan rekan sendiri.
+        names_outsider = not in_scope and any(full_token in o for o in outside)
+        if names_outsider or not _match_mention(raw, allowed):
             raise HTTPException(status_code=403, detail=f"Mention @{raw} di luar scope proyek Anda")

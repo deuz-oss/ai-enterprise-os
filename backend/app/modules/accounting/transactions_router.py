@@ -10,8 +10,11 @@ from app.modules.accounting import transactions_service as tx_service
 from app.modules.accounting.transactions_schemas import (
     APAgingRow,
     BankTxCreate,
+    DisposeAssetIn,
     FixedAssetCreate,
     FixedAssetOut,
+    PayBillIn,
+    PeriodIn,
     PurchaseBillCreate,
     PurchaseBillOut,
 )
@@ -47,7 +50,7 @@ def _serialize_asset(db, asset) -> dict:
 
 @router.get("/cashbank/transactions")
 def list_bank_transactions(
-    year: int = Query(...),
+    year: int = Query(..., ge=2000, le=2100),
     month: int | None = Query(None, ge=1, le=12),
     reconciled: bool | None = Query(None),
     db: Session = Depends(get_db),
@@ -93,7 +96,7 @@ def reconcile_bank_transaction(
 from fastapi import UploadFile  # noqa: E402
 
 from app.modules.accounting import bank_statement  # noqa: E402
-from app.modules.accounting.models import StatementLineStatus  # noqa: E402
+from app.modules.accounting.models import BillStatus, StatementLineStatus  # noqa: E402
 
 
 @router.get("/cashbank/statement/template")
@@ -116,11 +119,10 @@ async def import_statement(file: UploadFile, db: Session = Depends(get_db)):
 
 @router.get("/cashbank/statement")
 def list_statement(
-    status_filter: str | None = Query(None, alias="status"),
+    status_filter: StatementLineStatus | None = Query(None, alias="status"),
     db: Session = Depends(get_db),
 ):
-    st = StatementLineStatus(status_filter) if status_filter else None
-    return bank_statement.list_statement_lines(db, status=st)
+    return bank_statement.list_statement_lines(db, status=status_filter)
 
 
 @router.post("/cashbank/statement/{line_id}/match")
@@ -162,7 +164,7 @@ def apply_statement_suggestion(
 def unmatch_statement_line(
     line_id: str, db: Session = Depends(get_db), user=Depends(get_current_user)
 ):
-    """Batalkan pencocokan yang keliru (jurnal tidak diubah)."""
+    """Batalkan pencocokan yang keliru (jurnal tidak diubah), atau batalkan abaikan."""
     return bank_statement.unmatch_line(db, user=user, line_id=line_id)
 
 
@@ -178,18 +180,10 @@ def ignore_statement_line(
 
 @router.get("/purchases", response_model=list[PurchaseBillOut])
 def list_purchases(
-    status_filter: str | None = Query(None, alias="status"),
+    status_filter: BillStatus | None = Query(None, alias="status"),
     db: Session = Depends(get_db),
 ):
-    from app.modules.accounting.models import BillStatus
-
-    st = BillStatus(status_filter) if status_filter else None
-    return tx_service.list_purchase_bills(db, status=st)
-    return service_list_bills(db, st)
-
-
-def service_list_bills(db, st):
-    return tx_service.list_purchase_bills(db, status=st)
+    return tx_service.list_purchase_bills(db, status=status_filter)
 
 
 @router.post("/purchases", response_model=PurchaseBillOut, status_code=201)
@@ -198,9 +192,9 @@ def create_purchase(payload: PurchaseBillCreate, db: Session = Depends(get_db)):
 
 
 @router.post("/purchases/{bill_id}/pay", response_model=PurchaseBillOut)
-def pay_purchase(bill_id: str, payload: dict, db: Session = Depends(get_db)):
+def pay_purchase(bill_id: str, payload: PayBillIn, db: Session = Depends(get_db)):
     return tx_service.pay_purchase_bill(
-        db, bill_id=bill_id, bank_account_id=(payload or {}).get("bank_account_id")
+        db, bill_id=bill_id, bank_account_id=payload.bank_account_id
     )
 
 
@@ -228,16 +222,11 @@ def acquire_asset(payload: FixedAssetCreate, db: Session = Depends(get_db)):
 @router.post("/assets/{asset_id}/depreciate")
 def depreciate_asset(
     asset_id: str,
-    payload: dict,
+    payload: PeriodIn,
     db: Session = Depends(get_db),
 ):
     """Catat penyusutan bulan tertentu (idempoten per bulan)."""
-    year = int((payload or {}).get("year") or 0)
-    month = int((payload or {}).get("month") or 0)
-    if not year or not (1 <= month <= 12):
-        from fastapi import HTTPException
-
-        raise HTTPException(status_code=422, detail="year/month tidak valid")
+    year, month = payload.year, payload.month
     asset, dep, journal_id = tx_service.depreciate_asset_monthly(
         db, asset_id=asset_id, year=year, month=month
     )
@@ -255,24 +244,18 @@ def ym_label(year: int, month: int) -> str:
 
 
 @router.post("/assets/depreciate-period")
-def depreciate_period(payload: dict, db: Session = Depends(get_db)):
+def depreciate_period(payload: PeriodIn, db: Session = Depends(get_db)):
     """Jalankan penyusutan bulanan untuk semua aset eligible sekaligus
     (pelengkap `POST /assets/{id}/depreciate` yang per-aset)."""
-    year = int((payload or {}).get("year") or 0)
-    month = int((payload or {}).get("month") or 0)
-    if not year or not (1 <= month <= 12):
-        from fastapi import HTTPException
-
-        raise HTTPException(status_code=422, detail="year/month tidak valid")
-    return tx_service.depreciate_period(db, year=year, month=month)
+    return tx_service.depreciate_period(db, year=payload.year, month=payload.month)
 
 
 @router.post("/assets/{asset_id}/dispose")
-def dispose_asset(asset_id: str, payload: dict, db: Session = Depends(get_db)):
+def dispose_asset(asset_id: str, payload: DisposeAssetIn, db: Session = Depends(get_db)):
     asset = tx_service.dispose_fixed_asset(
         db,
         asset_id=asset_id,
-        proceeds=float((payload or {}).get("proceeds") or 0),
+        proceeds=payload.proceeds,
     )
     return {
         "id": str(asset.id),
@@ -285,6 +268,6 @@ def dispose_asset(asset_id: str, payload: dict, db: Session = Depends(get_db)):
 
 
 @router.get("/reports/cash-flow-indirect")
-def cash_flow_indirect(year: int = Query(...), db: Session = Depends(get_db)):
+def cash_flow_indirect(year: int = Query(..., ge=2000, le=2100), db: Session = Depends(get_db)):
     """Arus kas metode tidak langsung dari perubahan saldo grup akun."""
     return tx_service.cash_flow_indirect(db, year=year)

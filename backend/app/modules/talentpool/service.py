@@ -399,12 +399,24 @@ def _process_intake(db: Session, intake: CvIntake, data: bytes | None = None) ->
 
     candidate = db.get(Candidate, intake.candidate_id)
     if candidate is not None and profile.get("full_name"):
-        _sync_candidate(candidate, profile)
+        # Unggahan publik (job portal) tidak terautentikasi: siapa pun yang tahu
+        # email kandidat bisa mengirimnya, jadi hanya mengisi yang masih kosong.
+        _sync_candidate(candidate, profile, only_empty=intake.uploaded_by_id is None)
     # Intake lama non-final pada kandidat yang sama diarsipkan statusnya.
     db.commit()
 
 
-def _sync_candidate(candidate: Candidate, p: dict) -> None:
+def _sync_candidate(candidate: Candidate, p: dict, *, only_empty: bool = False) -> None:
+    if only_empty:
+        candidate.phone = candidate.phone or p.get("phone")
+        candidate.email = candidate.email or p.get("email")
+        candidate.city = candidate.city or p.get("domisili")
+        candidate.expected_salary = candidate.expected_salary or p.get("expected_salary")
+        if p.get("skills") and not candidate.skills:
+            candidate.skills = ", ".join(p["skills"])
+        if p.get("experience") and not candidate.current_company:
+            candidate.current_company = p["experience"][0].get("perusahaan")
+        return
     candidate.full_name = p.get("full_name") or candidate.full_name
     candidate.phone = p.get("phone") or candidate.phone
     candidate.email = p.get("email") or candidate.email
@@ -572,6 +584,11 @@ def finalize_intake(db: Session, *, user, intake_id: str):
         created_by_id=user.id,
     )
     db.add(version)
+    # Koreksi recruiter saat review hanya mengubah draft; tanpa ini profil
+    # kandidat tetap memuat hasil baca AI yang salah.
+    candidate_final = db.get(Candidate, intake.candidate_id)
+    if candidate_final is not None:
+        _sync_candidate(candidate_final, normalize_and_score(profile)[0])
     intake.status = IntakeStatus.finalized
     intake.tp_status = TalentPoolStatus.diproses
     db.commit()
@@ -822,9 +839,10 @@ def list_talentpool(
     if not include_blacklisted:
         candidates = [c for c in candidates if c.id not in blacklisted]
 
+    # Urut naik: entri terakhir per kandidat = intake TERBARU.
     intakes = {
         i.candidate_id: i
-        for i in db.execute(select(CvIntake).order_by(CvIntake.created_at.desc())).scalars()
+        for i in db.execute(select(CvIntake).order_by(CvIntake.created_at)).scalars()
     }
     locked_counts: dict = {}
     latest_version_id: dict = {}
@@ -1033,8 +1051,13 @@ def upload_candidate_photo(db: Session, *, user, candidate_id: str, data: bytes,
         f"talentpool/{candidate.id}/photo", "photo.png" if mime == "image/png" else "photo.jpg"
     )
     storage.put_object(key, data, mime)
+    previous_key = candidate.photo_object_key
     candidate.photo_object_key = key
     db.commit()
+    # Foto lama tidak lagi dirujuk siapa pun, jadi "Lupakan kandidat" pun tidak
+    # akan menemukannya: hapus sekarang.
+    if previous_key and previous_key != key:
+        storage.delete_object(previous_key)
     audit.log_event(
         db,
         action="talentpool.photo_uploaded",
@@ -1050,8 +1073,11 @@ def remove_candidate_photo(db: Session, *, user, candidate_id: str):
     from app.modules.recruitment.service import _get_candidate
 
     candidate = _get_candidate(db, candidate_id)
+    previous_key = candidate.photo_object_key
     candidate.photo_object_key = None
     db.commit()
+    if previous_key:
+        storage.delete_object(previous_key)
     audit.log_event(
         db,
         action="talentpool.photo_removed",

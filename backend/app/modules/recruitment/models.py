@@ -536,9 +536,10 @@ class HrDocumentSettings(TenantMixin, Base):
     ditandatangani, dipisah koma, ditampilkan di body email (pola MYOHRIS:
     "silakan menandatangani dan mengirimkan kembali ke ..."). Satu baris
     per tenant (pola sama `TenantCvBranding`), dibuat on-demand lewat
-    `get_hr_document_settings()` kalau belum ada."""
+    `get_hr_document_settings()` kalau belum ada. Kosong sampai tenant
+    mengisinya sendiri; pengiriman dokumen ditolak selama masih kosong."""
 
     __tablename__ = "hr_document_settings"
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
-    return_emails: Mapped[str] = mapped_column(String(500), default="brian.fahmi@spcgroup.co.id")
+    return_emails: Mapped[str] = mapped_column(String(500), default="")
