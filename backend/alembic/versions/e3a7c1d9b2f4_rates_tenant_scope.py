@@ -26,6 +26,8 @@ _VERSIONED = (
     ("bpjs_configs", "uq_bpjs_effective", "uq_bpjs_tenant_effective"),
     ("billing_tax_configs", "uq_billing_effective", "uq_billing_tenant_effective"),
 )
+# Hanya berlaku untuk constraint unik yang tidak bernama (SQLite).
+_UQ_NAMING = {"uq": "uq_%(table_name)s_%(column_0_name)s"}
 
 
 def _add_tenant_column(batch, table: str) -> None:
@@ -34,15 +36,32 @@ def _add_tenant_column(batch, table: str) -> None:
     batch.create_foreign_key(f"fk_{table}_tenant_id_tenants", "tenants", ["tenant_id"], ["id"])
 
 
+def _bank_name_uniques() -> list[str]:
+    """Nama constraint unik lama pada `bank_fee_configs.bank_name`.
+
+    Database hasil `create_all` model lama (`unique=True`) tidak memakai nama
+    `uq_bank_fee_name`: di PostgreSQL bernama `bank_fee_configs_bank_name_key`,
+    di SQLite tanpa nama (diberi nama oleh `_UQ_NAMING` saat batch).
+    """
+    uniques = sa.inspect(op.get_bind()).get_unique_constraints("bank_fee_configs")
+    return [
+        uq["name"] or "uq_bank_fee_configs_bank_name"
+        for uq in uniques
+        if uq["column_names"] == ["bank_name"]
+    ]
+
+
 def upgrade() -> None:
     for table, old_uq, new_uq in _VERSIONED:
         with op.batch_alter_table(table) as batch:
             _add_tenant_column(batch, table)
             batch.drop_constraint(old_uq, type_="unique")
             batch.create_unique_constraint(new_uq, ["tenant_id", "effective_from"])
-    with op.batch_alter_table("bank_fee_configs") as batch:
+    old_uniques = _bank_name_uniques()
+    with op.batch_alter_table("bank_fee_configs", naming_convention=_UQ_NAMING) as batch:
         _add_tenant_column(batch, "bank_fee_configs")
-        batch.drop_constraint("uq_bank_fee_name", type_="unique")
+        for name in old_uniques:
+            batch.drop_constraint(name, type_="unique")
         batch.create_unique_constraint("uq_bank_fee_tenant_name", ["tenant_id", "bank_name"])
 
 
