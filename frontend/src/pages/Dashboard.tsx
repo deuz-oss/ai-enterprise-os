@@ -401,6 +401,9 @@ export default function Dashboard() {
   // Kartu hanya untuk area yang boleh dibuka role ini: dulu HR melihat nilai
   // pipeline, revenue, dan piutang padahal modul CRM/Finance-nya 403.
   const can = (area: string) => Boolean(me) && canOpenPath(`/${area}`, me?.allowed_areas);
+  // Sebelum profil termuat (atau sesaat sebelum karyawan dialihkan ke portal)
+  // jangan memanggil endpoint yang hanya untuk staf internal.
+  const isStaff = Boolean(me) && me?.role !== "karyawan" && me?.role !== "platform_admin";
   const canCrm = can("leads");
   const canFinance = can("finance");
   const canJobs = can("job-orders");
@@ -408,13 +411,15 @@ export default function Dashboard() {
   const overviewQuery = useQuery({
     queryKey: ["overview"],
     queryFn: () => api.get<Overview>("/overview"),
+    enabled: isStaff,
   });
   const data = overviewQuery.data;
   const { data: digest } = useQuery({
     queryKey: ["chat-digest"],
     queryFn: () => api.get<Digest>("/chat/digest"),
+    enabled: isStaff,
   });
-  const { data: clients } = useClientOptions();
+  const { data: clients } = useClientOptions({ enabled: isStaff });
   // Objek query disimpan utuh (bukan cuma `data`) supaya DataTable "Invoice
   // Terbaru" bisa membedakan gagal muat dari memang belum ada invoice.
   const invoicesQuery = useQuery({

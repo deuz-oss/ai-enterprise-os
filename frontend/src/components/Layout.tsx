@@ -480,7 +480,8 @@ export default function Layout() {
   ];
 
   function isTenantUser(): boolean {
-    return Boolean(getToken()) && !isPlatform && !isKaryawan;
+    // Tunggu profil termuat supaya karyawan tidak sempat memicu 403.
+    return Boolean(me.data) && !isPlatform && !isKaryawan;
   }
 
   const initials = (me.data?.full_name ?? "?")

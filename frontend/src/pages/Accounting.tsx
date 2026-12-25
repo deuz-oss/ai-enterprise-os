@@ -1431,6 +1431,9 @@ const BANK_TX_LABELS: Record<string, string> = {
 
 function CashBankPanel() {
   const qc = useQueryClient();
+  // Pada transfer, akun pertama didebit (tujuan) dan akun lawan dikredit (asal).
+  const [txType, setTxType] = useState("penerimaan");
+  const isTransfer = txType === "transfer_antar_rekening";
   const [showForm, setShowForm] = useState(false);
   const now = new Date();
   const [year, setYear] = useState(now.getFullYear());
@@ -1561,16 +1564,29 @@ function CashBankPanel() {
           }}
           className="card grid grid-cols-1 gap-3 sm:grid-cols-3"
         >
-          <select name="tx_type" required className="input" defaultValue="penerimaan">
+          <select
+            name="tx_type"
+            required
+            className="input"
+            value={txType}
+            onChange={(e) => setTxType(e.target.value)}
+            aria-label="Tipe transaksi kas/bank"
+          >
             {Object.entries(BANK_TX_LABELS).map(([v, label]) => (
               <option key={v} value={v}>
                 {label}
               </option>
             ))}
           </select>
-          <select name="bank_account_id" required className="input" defaultValue="">
+          <select
+            name="bank_account_id"
+            required
+            className="input"
+            defaultValue=""
+            aria-label={isTransfer ? "Rekening tujuan" : "Akun kas/bank"}
+          >
             <option value="" disabled>
-              Akun kas/bank *
+              {isTransfer ? "Rekening tujuan *" : "Akun kas/bank *"}
             </option>
             {(accounts ?? []).map((a) => (
               <option key={a.id} value={a.id}>
@@ -1578,8 +1594,14 @@ function CashBankPanel() {
               </option>
             ))}
           </select>
-          <select name="counter_account_id" className="input" defaultValue="">
-            <option value="">Akun lawan (opsional)</option>
+          <select
+            name="counter_account_id"
+            required={isTransfer}
+            className="input"
+            defaultValue=""
+            aria-label={isTransfer ? "Rekening asal" : "Akun lawan"}
+          >
+            <option value="">{isTransfer ? "Rekening asal *" : "Akun lawan (opsional)"}</option>
             {(accounts ?? []).map((a) => (
               <option key={a.id} value={a.id}>
                 {a.code} - {a.name}
