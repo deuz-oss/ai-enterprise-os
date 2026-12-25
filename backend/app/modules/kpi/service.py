@@ -75,6 +75,7 @@ from app.modules.kpi.schemas import (
 from app.modules.notifications.service import notify
 from fastapi import HTTPException, status
 from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 _JAKARTA = ZoneInfo("Asia/Jakarta")
@@ -132,7 +133,15 @@ def get_settings(db: Session) -> KpiSettings:
             visibility=KpiVisibility.all,
         )
         db.add(row)
-        db.commit()
+        try:
+            db.commit()
+        except IntegrityError:
+            # Request paralel lain sudah membuat baris pengaturan tenant ini.
+            db.rollback()
+            row = db.execute(select(KpiSettings)).scalars().first()
+            if row is None:
+                raise
+            return row
         db.refresh(row)
     return row
 

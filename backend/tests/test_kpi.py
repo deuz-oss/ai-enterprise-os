@@ -416,3 +416,18 @@ def test_visibilitas_own_membatasi_papan(client, setup):
     # Direksi tetap melihat semua.
     board = client.get(f"{API}/periods/{s['period_id']}/board", headers=s["director"]).json()
     assert len(board["departments"]) == 5
+
+
+def test_get_settings_aman_saat_request_paralel_membuat_baris_bersamaan():
+    """Request paralel yang kalah balapan (UNIQUE) membaca baris pemenang, bukan 500."""
+    from unittest.mock import MagicMock
+
+    from sqlalchemy.exc import IntegrityError
+
+    pemenang = object()
+    db = MagicMock()
+    db.execute.return_value.scalars.return_value.first.side_effect = [None, pemenang]
+    db.commit.side_effect = IntegrityError("INSERT", {}, Exception("UNIQUE"))
+
+    assert kpi_service.get_settings(db) is pemenang
+    db.rollback.assert_called_once()
