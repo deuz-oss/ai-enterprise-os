@@ -103,6 +103,11 @@ class PayrollRun(TenantMixin, Base):
     client = relationship("Client", lazy="selectin")
 
 
+# Komponen pencairan gaji yang dulu ditahan: menambah neto, tapi bukan beban/
+# tagihan baru (sudah dibebankan & ditagih pada periode penahanannya).
+RELEASED_HOLD_CODE = "pencairan_gaji_ditahan"
+
+
 class PayslipComponentType(str, enum.Enum):
     earnings = "earnings"  # pemasukan billable (masuk gross, ditagih ke klien)
     deduction = "deduction"  # potongan karyawan (mengurangi THP)

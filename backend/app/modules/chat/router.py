@@ -148,7 +148,7 @@ def list_messages(
     response: Response,
     parent_id: str | None = Query(None),
     before_id: str | None = Query(None, description="Cursor: id pesan tertua yang sudah dimuat"),
-    limit: int = Query(50, le=200),
+    limit: int = Query(50, ge=1, le=200),
     db: Session = Depends(get_db),
     user=Depends(get_current_user),
 ):

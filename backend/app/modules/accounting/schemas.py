@@ -1,15 +1,16 @@
 from datetime import date, datetime
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.core.validation import Money, Year
 from app.modules.accounting.models import GroupType, JournalEntryStatus
 
 
 class JournalLineIn(BaseModel):
     account_code: str
-    debit: float = 0
-    credit: float = 0
+    debit: Money = 0
+    credit: Money = 0
     client_dim_id: UUID | None = None
     memo: str | None = None
 
@@ -22,8 +23,8 @@ class JournalLineIn(BaseModel):
 
 class JournalEntryIn(BaseModel):
     entry_date: date | None = None
-    description: str
-    reference: str | None = None
+    description: str = Field(max_length=500)
+    reference: str | None = Field(default=None, max_length=100)
     status: str = "posted"  # posted | memorial (opt-in alur dua langkah)
     lines: list[JournalLineIn]
 
@@ -86,7 +87,7 @@ class JournalEntryOut(BaseModel):
 
 class JournalReverseIn(BaseModel):
     reversal_date: date | None = None
-    reason: str | None = None
+    reason: str | None = Field(default=None, max_length=100)
 
 
 class TrialBalanceRow(BaseModel):
@@ -129,9 +130,9 @@ class BalanceSheet(BaseModel):
 
 
 class AccountCreate(BaseModel):
-    code: str
-    name: str
-    parent_code: str | None = None
+    code: str = Field(min_length=1, max_length=20)
+    name: str = Field(min_length=1, max_length=255)
+    parent_code: str | None = Field(default=None, max_length=20)
     group_type: GroupType
     normal_balance: str = "debit"
     is_cash_bank: bool = False
@@ -146,7 +147,7 @@ class AccountCreate(BaseModel):
 
 
 class AccountUpdate(BaseModel):
-    name: str | None = None
+    name: str | None = Field(default=None, min_length=1, max_length=255)
     group_type: GroupType | None = None
     is_active: bool | None = None
 
@@ -172,3 +173,13 @@ class PeriodOut(BaseModel):
     month: int
     closed_at: datetime | None
     notes: str | None
+
+
+class CategorizeBillIn(BaseModel):
+    vendor_name: str = Field(min_length=1, max_length=255, pattern=r"\S")
+    description: str | None = Field(default=None, max_length=1000)
+
+
+class AskReportIn(BaseModel):
+    question: str = Field(min_length=1, max_length=2000, pattern=r"\S")
+    year: Year | None = None

@@ -234,7 +234,7 @@ def _check_portal_rate_limit(db: Session) -> None:
 @public_router.get("/{token}")
 def client_portal_view(
     token: str,
-    year: int | None = Query(None),
+    year: int | None = Query(None, ge=2000, le=2100),
     month: int | None = Query(None, ge=1, le=12),
     db: Session = Depends(get_db),
 ):

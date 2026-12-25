@@ -1,28 +1,22 @@
 from datetime import date, datetime
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, Field
 
+from app.core.validation import Money, Month, PositiveMoney, Rate, Year
 from app.modules.finance.models import CashFlowDirection, InvoiceStatus
 
 
 class InvoiceGenerateRequest(BaseModel):
     client_id: UUID
-    year: int
-    month: int
-    fee_amount: float = 0
-    ppn_rate: float | None = None  # None → pakai default konfigurasi
-    pph23_rate: float | None = None
-    notes: str | None = None
+    year: Year
+    month: Month
+    fee_amount: Money = 0
+    ppn_rate: Rate | None = None  # None → pakai default konfigurasi
+    pph23_rate: Rate | None = None
+    notes: str | None = Field(default=None, max_length=500)
     # Payrol proyek dua jalur: tagih dari run tertentu (line-item Saltab)
     run_id: UUID | None = None
-
-    @field_validator("month")
-    @classmethod
-    def _valid_month(cls, v: int) -> int:
-        if not 1 <= v <= 12:
-            raise ValueError("Bulan harus 1-12")
-        return v
 
 
 class InvoiceOut(BaseModel):
@@ -62,15 +56,15 @@ class InvoiceOut(BaseModel):
 
 
 class TaxInvoiceSet(BaseModel):
-    tax_invoice_no: str | None = None
+    tax_invoice_no: str | None = Field(default=None, max_length=50)
     tax_invoice_date: date | None = None
-    lawan_npwp: str | None = None
-    lawan_nama: str | None = None
-    lawan_alamat: str | None = None
-    dpp_amount: float | None = None
-    kode_transaksi: str | None = None
-    no_seri_faktur: str | None = None
-    tax_invoice_status: str | None = None
+    lawan_npwp: str | None = Field(default=None, max_length=20)
+    lawan_nama: str | None = Field(default=None, max_length=255)
+    lawan_alamat: str | None = Field(default=None, max_length=500)
+    dpp_amount: Money | None = None
+    kode_transaksi: str | None = Field(default=None, max_length=3)
+    no_seri_faktur: str | None = Field(default=None, max_length=30)
+    tax_invoice_status: str | None = Field(default=None, max_length=30)
 
 
 class TaxInvoiceReplace(BaseModel):
@@ -80,7 +74,7 @@ class TaxInvoiceReplace(BaseModel):
 class InvoiceUpdate(BaseModel):
     status: InvoiceStatus | None = None
     due_date: date | None = None
-    notes: str | None = None
+    notes: str | None = Field(default=None, max_length=500)
 
 
 class AgingRow(BaseModel):
@@ -93,12 +87,33 @@ class AgingRow(BaseModel):
     bucket: str
 
 
+class PaymentRequestCreate(BaseModel):
+    pr_type: str = "internal"  # proyek | internal
+    # 0/kosong = total neto payroll run.
+    amount: Money | None = None
+    payroll_run_id: UUID | None = None
+    description: str | None = Field(default=None, max_length=500)
+
+
+class PaymentRequestRejectIn(BaseModel):
+    note: str | None = Field(default=None, max_length=500)
+
+
+class ApprovalStepIn(BaseModel):
+    approver_id: UUID | None = None
+    approver_role: str | None = None
+
+
+class ApprovalChainIn(BaseModel):
+    steps: list[ApprovalStepIn] | None = None
+
+
 class CashFlowCreate(BaseModel):
     direction: CashFlowDirection
-    category: str
-    amount: float
+    category: str = Field(min_length=1, max_length=100)
+    amount: PositiveMoney
     entry_date: date | None = None
-    description: str | None = None
+    description: str | None = Field(default=None, max_length=500)
     invoice_id: UUID | None = None
 
 

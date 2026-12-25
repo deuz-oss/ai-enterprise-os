@@ -17,6 +17,7 @@ from app.core.export_safe import safe_csv_writer, safe_row
 from app.core.money import ZERO, round_rupiah, to_decimal
 from app.modules.hrd.models import Employee, EmployeeStatus
 from app.modules.payroll.models import (
+    RELEASED_HOLD_CODE,
     AttendanceSummary,
     PayrollRun,
     PayrollRunStatus,
@@ -264,6 +265,28 @@ def generate_slips(db: Session, run_id: str, payload: GenerateSlipsRequest) -> l
     # Hari kerja bulan tsb (Sen–Jum) untuk prorata absensi.
     workdays = _weekday_count(run.year, run.month)
 
+    # Satu orang satu gaji per periode: run internal mengambil semua karyawan
+    # aktif, termasuk yang sudah digaji lewat run proyek kliennya (dan
+    # sebaliknya). Tanpa ini mereka mendapat dua slip penuh.
+    paid_elsewhere = set(
+        db.execute(
+            select(Payslip.employee_id)
+            .join(PayrollRun, Payslip.run_id == PayrollRun.id)
+            .where(
+                PayrollRun.year == run.year,
+                PayrollRun.month == run.month,
+                PayrollRun.id != run.id,
+            )
+        ).scalars()
+    )
+    if paid_elsewhere:
+        employees = [e for e in employees if e.id not in paid_elsewhere]
+        if not employees:
+            raise HTTPException(
+                status_code=409,
+                detail="Semua karyawan sudah punya slip di payroll lain pada periode ini",
+            )
+
     slips: list[Payslip] = []
     skipped_unapproved = 0
     for employee in employees:
@@ -505,7 +528,7 @@ def _check_slip_editable(db: Session, slip: Payslip) -> None:
 # Earnings yang BUKAN objek PPh 21 bulan berjalan: penggantian biaya dinas
 # (preset UI Payroll.tsx) dan pencairan gaji ditahan (sudah ikut bruto &
 # dipajaki di bulan saat ditahan -- memajakinya lagi = pajak ganda).
-_NON_TAXABLE_EARNING_CODES = {"reimbursement", "perdin", "pencairan_gaji_ditahan"}
+_NON_TAXABLE_EARNING_CODES = {"reimbursement", "perdin", RELEASED_HOLD_CODE}
 
 
 def _recompute_slip_aggregates(db: Session, slip: Payslip) -> None:
@@ -746,7 +769,7 @@ def add_saltab_component(
     return comp
 
 
-_UNDELETABLE_COMPONENT_CODES = {"tahan_gaji", "pencairan_gaji_ditahan"}
+_UNDELETABLE_COMPONENT_CODES = {"tahan_gaji", RELEASED_HOLD_CODE}
 # Kode yg dibuat mesin (generate/tahan gaji). Tidak boleh dipakai komponen
 # manual baru: mis. deduction ber-kode "pph21" akan dibaca
 # `_recompute_slip_aggregates` sebagai pajak & menimpa PPh 21 asli.
@@ -863,7 +886,9 @@ def create_salary_hold(
     return hold
 
 
-def list_salary_holds(db: Session, employee_id: str, status: str | None = None) -> list[SalaryHold]:
+def list_salary_holds(
+    db: Session, employee_id: str, status: SalaryHoldStatus | None = None
+) -> list[SalaryHold]:
     stmt = select(SalaryHold).where(SalaryHold.employee_id == parse_uuid(employee_id))
     if status:
         stmt = stmt.where(SalaryHold.status == SalaryHoldStatus(status))
@@ -918,7 +943,7 @@ def release_salary_hold(db: Session, user, hold_id: str, target_payslip_id: str)
     comp = PayslipComponent(
         payslip_id=target_slip.id,
         ctype=PayslipComponentType.earnings,
-        code="pencairan_gaji_ditahan",
+        code=RELEASED_HOLD_CODE,
         name="Pencairan Gaji Ditahan",
         amount=to_decimal(hold.amount),
         source="manual",
@@ -1163,12 +1188,23 @@ def send_saltab_to_client(db: Session, run_id: str, recipient_email: str) -> Non
     Tombol ini dipencet Ops, BUKAN dikirim otomatis begitu link dibuat, dan
     email penerima diisi manual tiap kirim (bukan diambil dari data klien)
     karena PIC bisa beda-beda per pengiriman -- keputusan eksplisit PRD."""
+    from app.core.config import get_settings
     from app.modules import audit
 
     run = _get_run(db, run_id)
     content, filename = saltab_export_pdf(db, run_id)
     from app.modules.notifications.service import send_raw_email_with_attachment
 
+    # Sama seperti `send_payslip_email`: tanpa SMTP pengiriman no-op senyap,
+    # padahal Ops melihat "terkirim" dan audit mencatatnya.
+    if not get_settings().email_enabled:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "SMTP belum dikonfigurasi -- hubungi admin platform untuk "
+                "mengaktifkan pengiriman email"
+            ),
+        )
     send_raw_email_with_attachment(
         recipient_email,
         f"Saltab {run.year}-{run.month:02d}",
@@ -1500,6 +1536,20 @@ def finalize_run(db: Session, run_id: str) -> PayrollRun:
                 ZERO,
             )
         )
+        # Gaji tertahan yang dicairkan sudah dibebankan saat ditahan (kredit
+        # 2-1400), jadi sekarang mengurangi kliring itu, bukan beban baru.
+        released = round_rupiah(
+            sum(
+                (
+                    to_decimal(c.amount)
+                    for s in run.slips
+                    for c in s.components
+                    if c.code == RELEASED_HOLD_CODE
+                ),
+                ZERO,
+            )
+        )
+        gross_total -= released
         other_deductions = gross_total - net_total - tax_total - bpjs_emp
         event = (
             "payroll_finalized_internal"
@@ -1510,8 +1560,11 @@ def finalize_run(db: Session, run_id: str) -> PayrollRun:
         if bpjs_er:
             lines.append(("5-3000", bpjs_er, ZERO))
         lines.append(("2-1000", ZERO, net_total))
-        if tax_total:
+        if tax_total > 0:
             lines.append(("2-1100", ZERO, tax_total))
+        elif tax_total < 0:
+            # Desember bisa lebih bayar: utang PPh 21 berkurang (debit).
+            lines.append(("2-1100", -tax_total, ZERO))
         if bpjs_emp + bpjs_er:
             lines.append(("2-1200", ZERO, bpjs_emp + bpjs_er))
         if other_deductions > 0:

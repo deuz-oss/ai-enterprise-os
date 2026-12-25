@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from app.core.database import parse_uuid
 from app.core.export_safe import safe_csv_writer
 from app.core.pagination import paginate, search_filter
+from app.core.validation import MAX_MONEY
 from app.modules import audit
 from app.modules.auth.service import ensure_tenant_user
 from app.modules.presales.models import (
@@ -63,6 +64,8 @@ from app.modules.presales.schemas import (
 )
 
 logger = logging.getLogger(__name__)
+
+_BEFORE_QUOTATION = (LeadStage.lead, LeadStage.contact, LeadStage.presentation)
 
 
 def _get(db: Session, lead_id: str) -> Lead:
@@ -231,7 +234,12 @@ def create_quotation(db: Session, *, user, payload: QuotationCreate) -> Quotatio
     # Lead otomatis maju ke tahap "penawaran" begitu quotation pertama dibuat
     # -- LeadStage.quotation sudah ada dari awal, cuma belum pernah dipicu
     # otomatis sebelum Fase 20.
-    lead.stage = LeadStage.quotation
+    # Hanya maju: quotation tambahan tidak boleh membuka lagi deal yang sudah
+    # menang/kalah atau memundurkan tahap yang lebih lanjut.
+    if lead.stage in _BEFORE_QUOTATION:
+        lead.stage = LeadStage.quotation
+        lead.stage_changed_at = datetime.now(UTC)
+        lead.last_activity_at = lead.stage_changed_at
     db.commit()
     db.refresh(quotation)
     return quotation
@@ -650,18 +658,23 @@ def send_agreement_for_signature(
     agreement.object_key = object_key
     agreement.status = AgreementStatus.sent
     agreement.sent_at = datetime.now(UTC)
-    db.commit()
-    db.refresh(agreement)
-
-    esign_send_agreement(
-        db,
-        agreement.id,
-        docx_bytes=docx_bytes,
-        file_name=file_name,
-        title="Perjanjian Kerja Sama",
-        signer_name=signer_name,
-        signer_email=signer_email,
-    )
+    db.flush()
+    # Status `sent` baru tersimpan bila penyedia TTE menerimanya (commit ada di
+    # dalam esign). Dulu di-commit lebih dulu: pengiriman yang gagal membuat
+    # agreement macet "terkirim" tanpa bisa dikirim ulang.
+    try:
+        esign_send_agreement(
+            db,
+            agreement.id,
+            docx_bytes=docx_bytes,
+            file_name=file_name,
+            title="Perjanjian Kerja Sama",
+            signer_name=signer_name,
+            signer_email=signer_email,
+        )
+    except Exception:
+        db.rollback()
+        raise
     audit.log_event(
         db,
         action="agreement.sent",
@@ -837,6 +850,19 @@ def leads_import_template_csv() -> str:
     return buffer.getvalue()
 
 
+def _parse_import_numbers(row: dict) -> tuple[int | None, float | None]:
+    headcount_raw = (row.get("estimated_headcount") or "").strip()
+    value_raw = (row.get("estimated_value") or "").strip()
+    headcount = int(headcount_raw) if headcount_raw else None
+    if headcount is not None and not 0 <= headcount <= 1_000_000:
+        raise ValueError("estimated_headcount di luar batas")
+    value = float(value_raw) if value_raw else None
+    # `not (0 <= x <= max)` juga menolak nan & inf.
+    if value is not None and not 0 <= value <= MAX_MONEY:
+        raise ValueError("estimated_value di luar batas")
+    return headcount, value
+
+
 async def import_leads_csv(db: Session, file: UploadFile) -> LeadImportResultOut:
     """Impor CSV lead massal; baris gagal dilaporkan tanpa menghentikan
     lainnya (pola sama seperti `attendance.service.import_csv`). Company
@@ -858,13 +884,21 @@ async def import_leads_csv(db: Session, file: UploadFile) -> LeadImportResultOut
         try:
             if not company_name:
                 raise ValueError("company_name kosong")
+            # Divalidasi sebelum menulis apa pun: baris gagal tidak boleh
+            # meninggalkan perusahaan/kontak tanpa lead.
+            headcount, value = _parse_import_numbers(row)
+            if len(company_name) > 255:
+                raise ValueError("company_name lebih dari 255 karakter")
 
             cache_key = company_name.lower()
             company = companies_cache.get(cache_key)
             company_is_new = False
             if company is None:
                 company = db.execute(
-                    select(Company).where(func.lower(Company.name) == cache_key)
+                    select(Company)
+                    .where(func.lower(Company.name) == cache_key)
+                    .order_by(Company.created_at)
+                    .limit(1)
                 ).scalar_one_or_none()
             if company is None:
                 company = Company(
@@ -895,14 +929,12 @@ async def import_leads_csv(db: Session, file: UploadFile) -> LeadImportResultOut
                     )
                 )
 
-            headcount_raw = (row.get("estimated_headcount") or "").strip()
-            value_raw = (row.get("estimated_value") or "").strip()
             import_now = datetime.now(UTC)
             lead = Lead(
                 id=uuid4(),
                 company_id=company.id,
-                estimated_headcount=int(headcount_raw) if headcount_raw else None,
-                estimated_value=float(value_raw) if value_raw else None,
+                estimated_headcount=headcount,
+                estimated_value=value,
                 notes=(row.get("notes") or "").strip() or None,
                 stage_changed_at=import_now,
                 last_activity_at=import_now,
@@ -1411,7 +1443,7 @@ def convert_lead_to_client(db: Session, lead_id: str):
     from app.modules.clients.models import Client
 
     lead = _get(db, lead_id)
-    existing = db.execute(select(Client).where(Client.lead_id == lead.id)).scalar_one_or_none()
+    existing = db.execute(select(Client).where(Client.lead_id == lead.id)).scalars().first()
     if existing is not None:
         raise HTTPException(status_code=409, detail="Lead ini sudah dikonversi menjadi klien")
 
@@ -1422,7 +1454,10 @@ def convert_lead_to_client(db: Session, lead_id: str):
         pic_email=lead.contact_email,
         lead_id=lead.id,
     )
-    lead.stage = LeadStage.won
+    if lead.stage != LeadStage.won:
+        lead.stage = LeadStage.won
+        lead.stage_changed_at = datetime.now(UTC)
+        lead.last_activity_at = lead.stage_changed_at
     db.add(client)
     db.commit()
     db.refresh(client)

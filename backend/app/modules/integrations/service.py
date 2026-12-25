@@ -263,9 +263,10 @@ def sync_lead(db: Session, *, user, lead: Lead) -> GoogleSyncResultOut:
     access_token = _valid_access_token(db, connection)
 
     now = datetime.now(UTC)
-    since = connection.last_synced_at or (now - timedelta(days=_DEFAULT_SYNC_WINDOW_DAYS))
-    if since.tzinfo is None:  # SQLite menyimpan naive (pola sama modul lain)
-        since = since.replace(tzinfo=UTC)
+    # Jendela tetap, bukan sejak `last_synced_at`: kolom itu milik koneksi
+    # (akun), jadi menyinkronkan lead A dulu memotong riwayat lead B. Item yang
+    # sudah pernah masuk tetap dilewati lewat `external_id`.
+    since = now - timedelta(days=_DEFAULT_SYNC_WINDOW_DAYS)
 
     emails_imported = _sync_gmail(db, lead, access_token, emails, since)
     events_imported = _sync_calendar(db, lead, access_token, emails, since)

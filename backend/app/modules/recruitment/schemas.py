@@ -3,8 +3,10 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from app.core.validation import HexColor, Money
 from app.modules.recruitment.models import (
     CandidateStatus,
+    InterviewStatus,
     InterviewType,
     JobOrderBusinessStatus,
     JobOrderStatus,
@@ -16,13 +18,13 @@ from app.modules.recruitment.models import (
 class JobOrderTemplateCreate(BaseModel):
     name: str
     footer_text: str | None = None
-    accent_color: str = "#0f172a"
+    accent_color: HexColor = "#0f172a"
 
 
 class JobOrderTemplateUpdate(BaseModel):
     name: str | None = None
     footer_text: str | None = None
-    accent_color: str | None = None
+    accent_color: HexColor | None = None
     is_active: bool | None = None
 
 
@@ -198,7 +200,7 @@ class CandidateCreate(BaseModel):
     education: str | None = None
     experience_years: int | None = 0
     current_company: str | None = None
-    expected_salary: float | None = None
+    expected_salary: Money | None = None
     skills: str | None = None
     skills_list: list[str] = []
     source: str | None = None
@@ -231,7 +233,7 @@ class CandidateUpdate(BaseModel):
     education: str | None = None
     experience_years: int | None = None
     current_company: str | None = None
-    expected_salary: float | None = None
+    expected_salary: Money | None = None
     skills: str | None = None
     skills_list: list[str] | None = None
     source: str | None = None
@@ -319,13 +321,13 @@ class CandidateExperienceOut(BaseModel):
 class PlacementCreate(BaseModel):
     candidate_id: UUID
     job_order_id: UUID
-    offered_salary: float | None = None
+    offered_salary: Money | None = None
     start_date: date | None = None
 
 
 class PlacementUpdate(BaseModel):
     status: PlacementStatus
-    offered_salary: float | None = None
+    offered_salary: Money | None = None
     start_date: date | None = None
     ojt_start_date: date | None = None
     ojt_end_date: date | None = None
@@ -355,7 +357,7 @@ class PlacementOut(BaseModel):
 
 class ReferralProgramSettingIn(BaseModel):
     is_enabled: bool
-    reward_amount: float = 0
+    reward_amount: Money = 0
 
 
 class ReferralProgramSettingOut(BaseModel):
@@ -387,7 +389,7 @@ class OfferingSendIn(BaseModel):
 
     signer_name: str
     signer_email: str
-    offered_salary: float | None = None
+    offered_salary: Money | None = None
     start_date: date | None = None
 
 
@@ -421,9 +423,9 @@ class InterviewScheduleUpdate(BaseModel):
     scheduled_at: datetime | None = None
     location: str | None = None
     meeting_url: str | None = None
-    status: str | None = None
+    status: InterviewStatus | None = None
     feedback: str | None = None
-    score: int | None = None
+    score: int | None = Field(default=None, ge=0, le=100)
     interview_type: InterviewType | None = None
 
 

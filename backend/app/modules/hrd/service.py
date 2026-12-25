@@ -15,6 +15,7 @@ from app.core import bank_validation, storage
 from app.core.config import get_settings
 from app.core.database import assert_not_referenced, parse_uuid
 from app.core.money import to_decimal
+from app.core.sequences import next_code
 from app.modules import audit
 from app.modules.hrd.models import (
     ContractSignStatus,
@@ -60,15 +61,12 @@ def _get_employee(db: Session, employee_id: str) -> Employee:
 
 
 def _generate_employee_no(db: Session) -> str:
-    total = db.scalar(select(func.count(Employee.id))) or 0
-    return f"EMP-{total + 1:04d}"
+    return next_code(db, Employee.employee_no, "EMP-", 4)
 
 
 def _generate_referral_code(db: Session) -> str:
-    """Fase 27 -- pola sama `_generate_employee_no` (COUNT-based, tanpa retry
-    -- konsisten dgn precedent yang sudah ada, bukan kebutuhan baru)."""
-    total = db.scalar(select(func.count(Employee.id)).where(Employee.referral_code.is_not(None)))
-    return f"REF-{(total or 0) + 1:05d}"
+    """Fase 27 -- pola sama `_generate_employee_no`."""
+    return next_code(db, Employee.referral_code, "REF-", 5)
 
 
 def _ensure_unique_employee_no(db: Session, employee_no: str, exclude_id=None) -> None:
@@ -152,7 +150,7 @@ def get_employee_by_referral_code(db: Session, code: str) -> Employee | None:
     di sisi pemanggil supaya tidak circular)."""
     if not code:
         return None
-    return db.execute(select(Employee).where(Employee.referral_code == code)).scalar_one_or_none()
+    return db.execute(select(Employee).where(Employee.referral_code == code)).scalars().first()
 
 
 def get_employee(db: Session, employee_id: str, viewer_role: str | None = None) -> Employee:
@@ -319,6 +317,7 @@ def onboard_from_placement(db: Session, payload: OnboardCreate) -> Employee:
     employee = Employee(
         placement_id=placement.id,
         employee_no=employee_no,
+        referral_code=_generate_referral_code(db),
         full_name=candidate.full_name,
         phone=data.get("phone") or candidate.phone,
         join_date=data.get("join_date"),
@@ -1147,13 +1146,23 @@ def update_contract_template(
     return tmpl
 
 
+def _alpha_label(index: int) -> str:
+    """0 -> a, 25 -> z, 26 -> aa (dulu lewat z menjadi "{", "|", ...)."""
+    label = ""
+    index += 1
+    while index:
+        index, rest = divmod(index - 1, 26)
+        label = chr(ord("a") + rest) + label
+    return label
+
+
 def _format_contract_list_value(values: list, list_style: str) -> list[str]:
     """Beri prefix nomor/abjad manual per item -- rendering.py sengaja
     tidak tahu soal gaya penomoran (lihat komentar di
     `presales/rendering.py::render_document_docx`)."""
     items = [str(v) for v in values]
     if list_style == "alpha":
-        labels = [chr(ord("a") + i) for i in range(len(items))]
+        labels = [_alpha_label(i) for i in range(len(items))]
     else:
         labels = [str(i + 1) for i in range(len(items))]
     return [f"{label}. {item}" for label, item in zip(labels, items, strict=True)]

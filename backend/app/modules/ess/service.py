@@ -222,29 +222,36 @@ def mobile_clock(
 
     now = datetime.now(UTC)
     geo = f"{lat},{lng}"
+    # Lembur ESS yang disetujui sebelum hari-H sudah membuat baris `hadir` tanpa
+    # jam masuk (`sync_overtime_record`); itu belum absensi.
+    placeholder = (
+        record is not None
+        and record.clock_in is None
+        and record.source == AttendanceSource.ess
+        and record.status == AttendanceStatus.hadir
+    )
     if direction == "in":
-        if record is not None:
+        if record is not None and not placeholder:
             raise HTTPException(
                 status_code=409,
                 detail="Absensi hari ini sudah tercatat — ajukan koreksi ke HR/Ops bila keliru",
             )
         # Status non-hadir (cuti/izin/sakit disetujui ESS) tidak boleh ditimpa clock-in.
-        record = AttendanceRecord(
-            tenant_id=employee.tenant_id,
-            employee_id=employee.id,
-            date=today,
-            status=AttendanceStatus.hadir,
-            clock_in=now,
-            clock_in_geo=geo,
-            clock_in_address=address,
-            clock_in_selfie_key=selfie_key,
-            source=AttendanceSource.mobile,
-        )
-        db.add(record)
+        if record is None:
+            record = AttendanceRecord(
+                tenant_id=employee.tenant_id, employee_id=employee.id, date=today
+            )
+            db.add(record)
+        record.status = AttendanceStatus.hadir
+        record.clock_in = now
+        record.clock_in_geo = geo
+        record.clock_in_address = address
+        record.clock_in_selfie_key = selfie_key
+        record.source = AttendanceSource.mobile
         action = "attendance.mobile_clock_in"
         title = f"Clock-in mobile — {employee.full_name}"
     else:
-        if record is None:
+        if record is None or placeholder:
             raise HTTPException(
                 status_code=409, detail="Belum ada clock-in hari ini untuk di-clock-out"
             )
@@ -1058,7 +1065,7 @@ def get_employee_leave_balance(db: Session, employee_id: str, year: int) -> Leav
 def get_own_leave_balance(db: Session, user, year: int | None) -> LeaveBalance | None:
     """Jatah cuti milik akun sendiri; default tahun berjalan. Null = belum diatur."""
     own_id = get_own_employee(db, user).id
-    effective_year = year or datetime.now(UTC).year
+    effective_year = year or date.today().year
     return _balance_for(db, own_id, effective_year)
 
 
@@ -1069,7 +1076,7 @@ def leave_recap_csv(db: Session, year: int | None = None) -> tuple[str, str]:
     """CSV seluruh pengajuan cuti/izin dalam satu tahun (semua karyawan)."""
     from app.modules.hrd.models import Employee
 
-    effective_year = year or datetime.now(UTC).year
+    effective_year = year or date.today().year
     rows = db.execute(
         select(LeaveRequest, Employee)
         .join(Employee, LeaveRequest.employee_id == Employee.id)
@@ -1160,7 +1167,7 @@ def attendance_recap_csv(
         )
     period = f"{year}" if year is not None else "semua"
     if month is not None:
-        period = f"{year}{month:02d}"
+        period = f"{period}-{month:02d}" if year is None else f"{year}{month:02d}"
     filename = f"rekap-absensi-{period}.csv"
     return buffer.getvalue(), filename
 

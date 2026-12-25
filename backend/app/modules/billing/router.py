@@ -18,7 +18,7 @@ from __future__ import annotations
 from datetime import date
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
@@ -32,6 +32,7 @@ from app.core.security import (
     require_roles,
     require_tenant_user,
 )
+from app.core.validation import Money, PositiveMoney
 from app.modules.billing import (
     payment_methods,
     payment_service,
@@ -95,15 +96,15 @@ class SubscribeIn(BaseModel):
 
 
 class TopupIn(BaseModel):
-    amount: float = Field(gt=0)
+    amount: PositiveMoney
 
 
 class AutoReloadSettingsIn(BaseModel):
     enabled: bool
-    threshold: float | None = Field(default=None, ge=0)
+    threshold: Money | None = None
     # Diabaikan: nominal tetap Rp100.000 (K3). Diterima agar klien lama
     # yang masih mengirim `amount` tidak gagal validasi.
-    amount: float | None = None
+    amount: Money | None = None
 
 
 class PaymentMethodIn(BaseModel):
@@ -170,10 +171,11 @@ def update_auto_reload_settings(
 
 @router.get("/transactions")
 def transactions(
-    limit: int = 50, offset: int = 0, db: Session = Depends(get_db), user=Depends(get_current_user)
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0, le=1_000_000_000),
+    db: Session = Depends(get_db),
+    user=Depends(get_current_user),
 ):
-    if not 1 <= limit <= 200:
-        raise HTTPException(status_code=422, detail="limit harus 1-200")
     rows = service.list_transactions(db, user.tenant_id, limit=limit, offset=offset)
     return [
         {
@@ -331,10 +333,11 @@ def put_profile(
 
 @account_router.get("/receipts", dependencies=_manage)
 def list_receipts(
-    limit: int = 50, offset: int = 0, db: Session = Depends(get_db), user=Depends(get_current_user)
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0, le=1_000_000_000),
+    db: Session = Depends(get_db),
+    user=Depends(get_current_user),
 ):
-    if not 1 <= limit <= 200:
-        raise HTTPException(status_code=422, detail="limit harus 1-200")
     return receipts.list_receipts(db, user.tenant_id, limit=limit, offset=offset)
 
 

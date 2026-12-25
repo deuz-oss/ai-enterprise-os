@@ -153,19 +153,11 @@ def overview(db: Session = Depends(get_db), user=Depends(_forbid_karyawan)):
         # Dokumen expiry ≤14 hari & BPJS/asuransi completeness
         expiring_contracts = 0
         try:
-            from app.modules.hrd.models import EmploymentContract
+            from app.modules.hrd.service import expiring_contracts as list_expiring
 
-            cutoff = date.today() + timedelta(days=14)
-            expiring_contracts = (
-                db.execute(
-                    select(func.count(EmploymentContract.id)).where(
-                        EmploymentContract.end_date.is_not(None),
-                        EmploymentContract.end_date <= cutoff,
-                        EmploymentContract.end_date >= date.today(),
-                    )
-                ).scalar()
-                or 0
-            )
+            # Definisi yang sama dengan halaman HR: kontrak yang sudah
+            # diperpanjang atau milik karyawan nonaktif tidak dihitung.
+            expiring_contracts = len(list_expiring(db, 14))
         except Exception:
             db.rollback()
         # BPJS & asuransi completeness (field baru PRD v2.0 — fallback 0 jika kolom belum migrasi)
@@ -262,7 +254,8 @@ def overview(db: Session = Depends(get_db), user=Depends(_forbid_karyawan)):
                 db.execute(
                     select(func.count(Invoice.id)).where(
                         (Invoice.tax_invoice_status.is_(None))
-                        | (Invoice.tax_invoice_status == "belum_buat")
+                        | (Invoice.tax_invoice_status == "belum_buat"),
+                        Invoice.status != InvoiceStatus.cancelled,
                     )
                 ).scalar()
                 or 0
@@ -462,29 +455,24 @@ def overview_personal(db: Session = Depends(get_db), user=Depends(get_current_us
     # Kontrak expiry personal
     expiring = 0
     try:
-        from app.modules.hrd.models import EmploymentContract
+        from app.modules.hrd.service import expiring_contracts as list_expiring
 
-        cutoff = date.today() + timedelta(days=14)
-        expiring = (
-            db.execute(
-                select(func.count(EmploymentContract.id)).where(
-                    EmploymentContract.employee_id == emp.id,
-                    EmploymentContract.end_date.is_not(None),
-                    EmploymentContract.end_date <= cutoff,
-                )
-            ).scalar()
-            or 0
-        )
+        expiring = sum(1 for c in list_expiring(db, 14) if str(c["employee_id"]) == str(emp.id))
     except Exception:
         db.rollback()
 
     # Slip terakhir
     payslip_count = 0
     try:
-        from app.modules.payroll.models import Payslip
+        from app.modules.payroll.models import PayrollRun, PayrollRunStatus, Payslip
 
+        # Hanya slip final yang boleh terlihat karyawan (sama dengan /me/payslips).
         payslip_count = (
-            db.execute(select(func.count(Payslip.id)).where(Payslip.employee_id == emp.id)).scalar()
+            db.execute(
+                select(func.count(Payslip.id))
+                .join(PayrollRun, Payslip.run_id == PayrollRun.id)
+                .where(Payslip.employee_id == emp.id, PayrollRun.status == PayrollRunStatus.final)
+            ).scalar()
             or 0
         )
     except Exception:

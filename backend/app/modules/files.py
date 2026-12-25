@@ -24,7 +24,11 @@ def download_local_file(object_key: str):
     # string "uploads" sehingga lolos cek prefiks lama -> baca folder saudara.
     if not target.is_relative_to(root):
         raise HTTPException(status_code=404, detail="File tidak ditemukan")
-    if not target.is_file():
+    try:
+        exists = target.is_file()
+    except OSError:  # nama lebih panjang dari batas sistem berkas
+        exists = False
+    if not exists:
         raise HTTPException(status_code=404, detail="File tidak ditemukan")
     # Mode storage lokal (dev): tanpa cache juga, samakan perilaku dgn
     # presigned URL S3 untuk data sensitif (lihat storage.presigned_get_url).

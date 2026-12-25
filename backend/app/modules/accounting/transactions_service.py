@@ -3,12 +3,14 @@
 import uuid as _uuid
 from calendar import monthrange
 from datetime import UTC, date, datetime
+from decimal import Decimal
 
 from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.database import parse_uuid
+from app.core.money import ZERO, round_rupiah, to_decimal, to_money
 from app.modules import audit
 from app.modules.accounting.models import (
     Account,
@@ -21,7 +23,7 @@ from app.modules.accounting.models import (
     JournalLine,
     PurchaseBill,
 )
-from app.modules.accounting.service import income_statement, post_auto_event
+from app.modules.accounting.service import assert_period_open, income_statement, post_auto_event
 from app.modules.accounting.transactions_schemas import APAgingRow
 
 
@@ -58,6 +60,18 @@ def create_bank_transaction(
     if amount <= 0:
         raise HTTPException(status_code=422, detail="Nominal harus > 0")
     amt = round(amount)
+    if amt <= 0:
+        raise HTTPException(status_code=422, detail="Nominal minimal Rp1")
+    if counter_account_id and counter is None:
+        raise HTTPException(status_code=422, detail="Akun lawan tidak ditemukan")
+    if counter is not None and counter.id == bank.id:
+        raise HTTPException(
+            status_code=422, detail="Akun lawan tidak boleh sama dengan akun kas/bank"
+        )
+    tx_date = tx_date or date.today()
+    # Tanpa cek ini transaksi tersimpan TANPA jurnal bila periodenya ditutup
+    # (post_auto_event melewati periode tertutup) -> kas & buku besar beda.
+    assert_period_open(db, tx_date)
 
     if direction == BankTxType.receipt:
         event = "cash_receipt"
@@ -79,7 +93,7 @@ def create_bank_transaction(
         bank_account_id=bank.id,
         counter_account_id=counter.id if counter else None,
         amount=amt,
-        tx_date=tx_date or date.today(),
+        tx_date=tx_date,
         description=(description or "").strip()[:500] or None,
     )
     db.add(tx)
@@ -148,16 +162,19 @@ def create_purchase_bill(db: Session, payload) -> PurchaseBill:
     expense = db.get(Account, parse_uuid(str(payload.expense_account_id)))
     if expense is None or not expense.is_active:
         raise HTTPException(status_code=422, detail="Akun beban/aset tidak valid")
-    ppn_amount = round(payload.amount * payload.ppn_rate)
+    entry_date = payload.entry_date or date.today()
+    assert_period_open(db, entry_date)
+    amount = to_money(payload.amount)
+    ppn_amount = round_rupiah(amount * to_decimal(payload.ppn_rate))
 
     bill = PurchaseBill(
         vendor_name=payload.vendor_name,
         bill_number=payload.bill_number,
         expense_account_id=expense.id,
-        amount=payload.amount,
+        amount=amount,
         ppn_rate=payload.ppn_rate,
         ppn_amount=ppn_amount,
-        entry_date=payload.entry_date or date.today(),
+        entry_date=entry_date,
         due_date=payload.due_date,
         notes=payload.notes,
         status=BillStatus.unpaid,
@@ -165,11 +182,12 @@ def create_purchase_bill(db: Session, payload) -> PurchaseBill:
     db.add(bill)
     db.flush()
 
-    total_cr = round(payload.amount + ppn_amount)
-    lines = [(expense.code, round(payload.amount), 0.0)]
+    # Total = jumlah barisnya sendiri: membulatkan tiap bagian terpisah bisa
+    # selisih Rp1 dan jurnalnya ditolak diam-diam karena tidak seimbang.
+    lines = [(expense.code, amount, ZERO)]
     if ppn_amount:
-        lines.append(("1-1400", ppn_amount, 0.0))
-    lines.append(("2-1000", 0.0, total_cr))
+        lines.append(("1-1400", ppn_amount, ZERO))
+    lines.append(("2-1000", ZERO, amount + ppn_amount))
 
     entry = post_auto_event(
         db,
@@ -204,17 +222,19 @@ def pay_purchase_bill(
     if bill.status == BillStatus.paid:
         raise HTTPException(status_code=409, detail="Bill sudah dibayar")
     bank = _get_bank_account(db, bank_account_id)
+    paid_date = paid_date or date.today()
+    assert_period_open(db, paid_date)
 
-    total = round(float(bill.amount) + float(bill.ppn_amount))
+    total = to_decimal(bill.amount) + to_decimal(bill.ppn_amount)
     entry = post_auto_event(
         db,
         tenant_id=bill.tenant_id,
         event_code="purchase_paid",
         source_ref_type="purchase_bill",
         source_ref_id=bill.id,
-        entry_date=paid_date or date.today(),
+        entry_date=paid_date,
         description=f"Pelunasan bill {bill.vendor_name}",
-        lines=[("2-1000", total, 0.0), (bank.code, 0.0, total)],
+        lines=[("2-1000", total, ZERO), (bank.code, ZERO, total)],
     )
     bill.status = BillStatus.paid
     bill.paid_journal_id = entry.id if entry else None
@@ -225,7 +245,7 @@ def pay_purchase_bill(
         action="purchase_bill.paid",
         entity_type="purchase_bill",
         entity_id=bill.id,
-        detail={"total": total},
+        detail={"total": float(total)},
     )
     return bill
 
@@ -290,17 +310,22 @@ def acquire_fixed_asset(db: Session, payload) -> FixedAsset:
     asset_acc = db.get(Account, parse_uuid(str(payload.asset_account_id)))
     if asset_acc is None:
         raise HTTPException(status_code=422, detail="Akun aset tetap tidak valid")
+    if payload.funding_account_id and funding is None:
+        raise HTTPException(status_code=422, detail="Akun sumber dana tidak ditemukan")
+    acquisition_date = payload.acquisition_date or date.today()
+    assert_period_open(db, acquisition_date)
+    cost = to_money(payload.cost)
     funding_code = funding.code if funding else "1-1100"
 
-    monthly = round(float(payload.cost) / max(payload.useful_life_months, 1))
+    monthly = round_rupiah(cost / max(payload.useful_life_months, 1))
     asset = FixedAsset(
         name=payload.name,
         asset_account_id=asset_acc.id,
         accum_depreciation_account_id=_acc_id(db, "1-2100"),
         depreciation_expense_account_id=_acc_id(db, "5-6000"),
         funding_account_id=funding.id if funding else None,
-        acquisition_date=payload.acquisition_date or date.today(),
-        cost=payload.cost,
+        acquisition_date=acquisition_date,
+        cost=cost,
         useful_life_months=payload.useful_life_months,
         monthly_depreciation=monthly,
         notes=payload.notes,
@@ -316,8 +341,8 @@ def acquire_fixed_asset(db: Session, payload) -> FixedAsset:
         entry_date=asset.acquisition_date,
         description=f"Perolehan aset: {asset.name}",
         lines=[
-            (asset_acc.code, round(payload.cost), 0.0),
-            (funding_code, 0.0, round(payload.cost)),
+            (asset_acc.code, cost, ZERO),
+            (funding_code, ZERO, cost),
         ],
     )
     db.commit()
@@ -348,6 +373,23 @@ def _acc_code_of(db: Session, account_id) -> str:
     return acc.code if acc else "5-9000"
 
 
+def _dep_ref(asset_id, ym: str) -> _uuid.UUID:
+    return _uuid.uuid5(_uuid.NAMESPACE_OID, f"dep:{asset_id}:{ym}")
+
+
+def _depreciation_amount(asset: FixedAsset) -> Decimal:
+    """Nominal bulan ini, dibatasi sisa nilai buku.
+
+    Pembulatan rupiah per bulan menyisakan recehan di akhir umur; bila sisa
+    setelah bulan ini tinggal recehan itu, habiskan sekalian supaya aset tidak
+    selamanya tampil "belum disusutkan"."""
+    book = max(to_decimal(asset.cost) - to_decimal(asset.accumulated_depreciation), ZERO)
+    monthly = to_decimal(asset.monthly_depreciation)
+    if book - monthly <= Decimal(asset.useful_life_months) / 2:
+        return book
+    return monthly
+
+
 def depreciate_asset_monthly(db: Session, *, asset_id: str, year: int, month: int):
     """Penyusutan bulanan idempoten per aset per bulan (garis lurus).
 
@@ -359,29 +401,35 @@ def depreciate_asset_monthly(db: Session, *, asset_id: str, year: int, month: in
     if asset.disposed_at is not None:
         raise HTTPException(status_code=409, detail="Aset sudah didisposisi")
     ym = f"{year}-{str(month).zfill(2)}"
-    if asset.last_depreciated_ym == ym:
+    ref_id = _dep_ref(asset.id, ym)
+    # `last_depreciated_ym` saja tidak cukup: mengulang bulan yang lebih lama
+    # dari bulan terakhir dulu menambah akumulasi dua kali.
+    if asset.last_depreciated_ym == ym or _depreciated_refs(db, [ref_id]):
         raise HTTPException(status_code=409, detail=f"Penyusutan {ym} sudah dicatat")
-
-    book = float(asset.cost) - float(asset.accumulated_depreciation)
-    dep = int(min(float(asset.monthly_depreciation), max(book, 0)))
-
-    ref_id = _uuid.uuid5(_uuid.NAMESPACE_OID, f"dep:{asset.id}:{ym}")
     last_day = monthrange(year, month)[1]
+    if asset.acquisition_date > date(year, month, last_day):
+        raise HTTPException(status_code=422, detail="Aset belum diperoleh pada periode itu")
+    entry_date = date(year, month, min(28, last_day))
+    assert_period_open(db, entry_date)
+
+    dep = _depreciation_amount(asset)
+    if dep <= 0:
+        raise HTTPException(status_code=409, detail="Nilai buku aset sudah habis disusutkan")
     entry = post_auto_event(
         db,
         tenant_id=asset.tenant_id,
         event_code="depreciation_monthly",
         source_ref_type="fixed_asset_dep",
         source_ref_id=ref_id,
-        entry_date=date(year, month, min(28, last_day)),
+        entry_date=entry_date,
         description=f"Penyusutan {asset.name} periode {ym}",
         lines=[
-            (_acc_code_of(db, asset.depreciation_expense_account_id), dep, 0.0),
-            (_acc_code_of(db, asset.accum_depreciation_account_id), 0.0, dep),
+            (_acc_code_of(db, asset.depreciation_expense_account_id), dep, ZERO),
+            (_acc_code_of(db, asset.accum_depreciation_account_id), ZERO, dep),
         ],
     )
-    asset.last_depreciated_ym = ym
-    asset.accumulated_depreciation = float(asset.accumulated_depreciation) + dep
+    asset.last_depreciated_ym = max(asset.last_depreciated_ym or ym, ym)
+    asset.accumulated_depreciation = float(to_decimal(asset.accumulated_depreciation) + dep)
     db.commit()
     db.refresh(asset)
     audit.log_event(
@@ -389,9 +437,26 @@ def depreciate_asset_monthly(db: Session, *, asset_id: str, year: int, month: in
         action="fixed_asset.depreciated",
         entity_type="fixed_asset",
         entity_id=asset.id,
-        detail={"ym": ym, "amount": dep},
+        detail={"ym": ym, "amount": float(dep)},
     )
-    return asset, dep, entry.id if entry else None
+    return asset, float(dep), entry.id if entry else None
+
+
+def _depreciated_refs(db: Session, refs: list[_uuid.UUID]) -> set[_uuid.UUID]:
+    """Referensi aset+bulan yang jurnal penyusutannya sudah ada."""
+    if not refs:
+        return set()
+    return {
+        ref
+        for ref in db.execute(
+            select(JournalEntry.source_ref_id).where(
+                JournalEntry.event_code == "depreciation_monthly",
+                JournalEntry.source_ref_type == "fixed_asset_dep",
+                JournalEntry.source_ref_id.in_(refs),
+            )
+        ).scalars()
+        if ref is not None
+    }
 
 
 def _pending_depreciation_assets(db: Session, *, year: int, month: int) -> list[FixedAsset]:
@@ -400,7 +465,7 @@ def _pending_depreciation_assets(db: Session, *, year: int, month: int) -> list[
     nominalnya 0 — difilter supaya tidak selamanya muncul sebagai "pending")."""
     ym = f"{year}-{str(month).zfill(2)}"
     last_day = monthrange(year, month)[1]
-    return list(
+    assets = list(
         db.execute(
             select(FixedAsset).where(
                 FixedAsset.disposed_at.is_(None),
@@ -410,6 +475,8 @@ def _pending_depreciation_assets(db: Session, *, year: int, month: int) -> list[
             )
         ).scalars()
     )
+    done = _depreciated_refs(db, [_dep_ref(a.id, ym) for a in assets])
+    return [a for a in assets if _dep_ref(a.id, ym) not in done]
 
 
 def depreciate_period(db: Session, *, year: int, month: int) -> dict:
@@ -441,25 +508,31 @@ def dispose_fixed_asset(
     if asset.disposed_at is not None:
         raise HTTPException(status_code=409, detail="Aset sudah didisposisi")
     disposed_date = disposed_date or date.today()
+    assert_period_open(db, disposed_date)
+    if proceeds < 0:
+        raise HTTPException(status_code=422, detail="Hasil penjualan tidak boleh negatif")
 
-    book_value = float(asset.cost) - float(asset.accumulated_depreciation)
-    gain = float(proceeds) - book_value
+    received = to_money(proceeds)
+    cost = to_decimal(asset.cost)
+    accumulated = to_decimal(asset.accumulated_depreciation)
+    book_value = cost - accumulated
+    gain = received - book_value
 
-    final_lines: list[tuple[str, float, float]] = []
-    if proceeds:
-        final_lines.append(("1-1100", round(proceeds), 0.0))
+    final_lines: list[tuple[str, Decimal, Decimal]] = []
+    if received:
+        final_lines.append(("1-1100", received, ZERO))
     final_lines.append(
         (
             _acc_code_of(db, asset.accum_depreciation_account_id),
-            float(asset.accumulated_depreciation),
-            0.0,
+            accumulated,
+            ZERO,
         )
     )
-    final_lines.append((_acc_code_of(db, asset.asset_account_id), 0.0, float(asset.cost)))
+    final_lines.append((_acc_code_of(db, asset.asset_account_id), ZERO, cost))
     if gain > 0:
-        final_lines.append(("4-9000", 0.0, round(gain)))
+        final_lines.append(("4-9000", ZERO, gain))
     elif gain < 0:
-        final_lines.append(("6-1000", round(-gain), 0.0))
+        final_lines.append(("6-1000", -gain, ZERO))
 
     ref = _uuid.uuid5(_uuid.NAMESPACE_OID, f"dispose:{asset.id}")
     post_auto_event(
@@ -473,7 +546,7 @@ def dispose_fixed_asset(
         lines=final_lines,
     )
     asset.disposed_at = disposed_date
-    asset.disposal_proceeds = proceeds
+    asset.disposal_proceeds = float(received)
     db.commit()
     db.refresh(asset)
     audit.log_event(
@@ -481,7 +554,7 @@ def dispose_fixed_asset(
         action="fixed_asset.disposed",
         entity_type="fixed_asset",
         entity_id=asset.id,
-        detail={"proceeds": proceeds, "book_value": book_value},
+        detail={"proceeds": float(received), "book_value": float(book_value)},
     )
     return asset
 
@@ -562,6 +635,11 @@ def _delta_incl_cash(
     return round(total, 2)
 
 
+def _delta_accumulated_depreciation(prev: dict[str, float], now: dict[str, float]) -> float:
+    keys = {k for k in set(prev) | set(now) if k.startswith("aset_tetap|") and "1-2100" in k}
+    return sum(now.get(k, 0.0) - prev.get(k, 0.0) for k in keys)
+
+
 def cash_flow_indirect(db: Session, year: int) -> dict:
     """Arus kas metode tidak langsung dari perubahan saldo akun.
 
@@ -573,20 +651,20 @@ def cash_flow_indirect(db: Session, year: int) -> dict:
     net_income = income_statement(db, year=year).net_income
 
     # Penyusutan tahun berjalan = kenaikan akumulasi penyusutan.
-    dep_start = sum(v for k, v in prev.items() if k.startswith("aset_tetap|") and "1-2100" in k)
-    dep_end = sum(v for k, v in now.items() if k.startswith("aset_tetap|") and "1-2100" in k)
-    depreciation = round(dep_end - dep_start, 2)
+    # 1-2100 akun kontra: saldo "normal debit"-nya negatif, jadi tandanya dibalik
+    # dan ia dikeluarkan dari belanja modal supaya tidak terhitung dua kali.
+    contra = _delta_accumulated_depreciation(prev, now)
+    depreciation = round(-contra, 2)
 
     # Non-cash aset lancar (piutang dll — tanpa kas & bank).
     wc_delta = _delta_non_cash(prev, now, ("aset_lancar",))
     liab_delta = _delta_incl_cash(prev, now, ("liabilitas_pendek", "liabilitas_panjang"))
-    capex = _delta_non_cash(prev, now, ("aset_tetap",))
+    capex = round(_delta_non_cash(prev, now, ("aset_tetap",)) - contra, 2)
 
-    # Ekuitas di luar laba tahun berjalan (modal & laba ditahan).
-    equity_all = _delta_incl_cash(prev, now, ("ekuitas",))
-    retained_keys = [k for k in set(prev) | set(now) if k.endswith("|3-3000")]
-    retained_delta = round(sum(now.get(k, 0.0) - prev.get(k, 0.0) for k in retained_keys), 2)
-    cff = round(equity_all - retained_delta, 2)
+    # Seluruh mutasi ekuitas yang benar-benar dijurnal. Laba berjalan tidak
+    # pernah dijurnal ke ekuitas (dihitung dari akun P&L), jadi tidak dobel;
+    # dulu 3-3000 dikecualikan sehingga saldo awal lewat akun itu hilang.
+    cff = _delta_incl_cash(prev, now, ("ekuitas",))
 
     cfo = round(net_income + depreciation - wc_delta + liab_delta, 2)
     cfi = round(-capex, 2)

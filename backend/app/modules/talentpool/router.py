@@ -1,5 +1,7 @@
 """Router Talent Pool & CV Standardization (Fase 13, PRD §10)."""
 
+from typing import Any
+
 from app.core.database import get_db, parse_uuid
 from app.core.permissions import (
     RECRUITMENT_ROLES,
@@ -10,7 +12,18 @@ from app.core.security import get_current_user, require_roles
 from app.modules.talentpool import service
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import Response
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
+
+
+class IntakeReviewIn(BaseModel):
+    corrections: dict[str, Any] | None = None
+    reviewed: list[str] | None = None
+
+
+class FieldSettingsIn(BaseModel):
+    visible_fields: list[str] | None = None
+
 
 router = APIRouter(
     prefix="/talentpool",
@@ -80,15 +93,17 @@ def get_intake(intake_id: str, db: Session = Depends(get_db)):
 @router.post("/intake/{intake_id}/review")
 def review_intake(
     intake_id: str,
-    payload: dict,
+    payload: IntakeReviewIn,
     db: Session = Depends(get_db),
     user=Depends(get_current_user),
 ):
     """Koreksi recruiter atas draft + tandai kelompok field sudah dicek."""
-    corrections = (payload or {}).get("corrections") or {}
-    reviewed = (payload or {}).get("reviewed") or []
     intake = service.review_intake(
-        db, user=user, intake_id=intake_id, corrections=corrections, reviewed=reviewed
+        db,
+        user=user,
+        intake_id=intake_id,
+        corrections=payload.corrections or {},
+        reviewed=payload.reviewed or [],
     )
     return service.serialize_intake(db, intake)
 
@@ -233,10 +248,10 @@ def update_branding(payload: dict, db: Session = Depends(get_db), user=Depends(g
 
 @branding_admin_router.put("/field-settings")
 def update_field_settings(
-    payload: dict, db: Session = Depends(get_db), user=Depends(get_current_user)
+    payload: FieldSettingsIn, db: Session = Depends(get_db), user=Depends(get_current_user)
 ):
     settings = service.update_field_settings(
-        db, user=user, visible_fields=list(payload.get("visible_fields") or [])
+        db, user=user, visible_fields=payload.visible_fields or []
     )
     return service.serialize_field_settings(settings)
 

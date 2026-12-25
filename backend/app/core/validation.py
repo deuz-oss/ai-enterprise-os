@@ -11,7 +11,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Annotated
 
-from pydantic import AfterValidator, StringConstraints
+from pydantic import AfterValidator, Field, StringConstraints
 
 MIN_DATE = date(1900, 1, 1)
 MAX_DATE = date(2100, 12, 31)
@@ -39,3 +39,22 @@ Str500 = Annotated[str, _text(500)]
 # Wajib diisi (bukan hanya spasi).
 Name200 = Annotated[str, _text(200, min_length=1)]
 Name255 = Annotated[str, _text(255, min_length=1)]
+
+
+# ---------- Angka & kode bersama (audit 2026-12-25) ----------
+# Tanpa batas ini tahun 99999 atau nominal 1e308 lolos validasi lalu gagal di
+# `date()` atau di database.
+
+MIN_YEAR, MAX_YEAR = 2000, 2100
+# Nilai terbesar kolom Numeric(14, 2).
+MAX_MONEY = 999_999_999_999.99
+
+Year = Annotated[int, Field(ge=MIN_YEAR, le=MAX_YEAR)]
+Month = Annotated[int, Field(ge=1, le=12)]
+Money = Annotated[float, Field(ge=0, le=MAX_MONEY, allow_inf_nan=False)]
+PositiveMoney = Annotated[float, Field(gt=0, le=MAX_MONEY, allow_inf_nan=False)]
+# Tarif desimal: 0.11 = 11%.
+Rate = Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)]
+# Warna dokumen; nilai lain membuat pembuatan PDF gagal.
+HexColor = Annotated[str, Field(pattern=r"^#[0-9A-Fa-f]{6}$")]
+CurrencyCode = Annotated[str, Field(pattern=r"^[A-Za-z]{3}$")]

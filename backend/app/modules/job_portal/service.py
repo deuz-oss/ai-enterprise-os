@@ -41,7 +41,7 @@ from app.modules.recruitment.models import (
 )
 from app.modules.recruitment.schemas import ScreeningQuestion
 from fastapi import HTTPException, UploadFile
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 _STATUS_LABELS: dict[PlacementStatus, str] = {
@@ -52,6 +52,7 @@ _STATUS_LABELS: dict[PlacementStatus, str] = {
     PlacementStatus.interview_client: "Proses interview dengan klien",
     PlacementStatus.ojt: "Menjalani on-job training",
     PlacementStatus.offering: "Menunggu konfirmasi penawaran",
+    PlacementStatus.hired: "Diterima, menunggu mulai bekerja",
     PlacementStatus.onboarded: "Sudah bergabung",
     PlacementStatus.rejected: "Tidak lolos seleksi kali ini",
     PlacementStatus.cancelled: "Lamaran dibatalkan",
@@ -130,7 +131,14 @@ async def apply_to_job_order(
     jo = _get_public_job_order_row(db, jo_id)
 
     email = payload.email.strip().lower()
-    candidate = db.execute(select(Candidate).where(Candidate.email == email)).scalar_one_or_none()
+    candidate = db.execute(
+        # Input internal tidak menormalkan email, dan email yang sama bisa
+        # dipakai dua profil: ambil yang tertua, jangan 500.
+        select(Candidate)
+        .where(func.lower(Candidate.email) == email)
+        .order_by(Candidate.created_at, Candidate.id)
+        .limit(1)
+    ).scalar_one_or_none()
     if candidate is None:
         candidate = Candidate(
             full_name=payload.full_name.strip()[:255],

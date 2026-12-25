@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import parse_uuid
 from app.core.export_safe import safe_csv_writer
+from app.core.validation import MAX_MONEY
 from app.modules import audit
 from app.modules.accounting.models import (
     Account,
@@ -46,14 +47,36 @@ def template_csv() -> str:
     return buffer.getvalue()
 
 
+def _normalize_number(raw: str) -> str:
+    """Angka format Indonesia (1.500.000,00) maupun Inggris (1,500,000.00).
+
+    Bila kedua pemisah ada, yang terakhir adalah desimal. Bila hanya satu jenis:
+    berulang atau diikuti tepat tiga digit = pemisah ribuan, selain itu desimal.
+    """
+    value = raw.strip().removeprefix("Rp").replace(" ", "").replace("\xa0", "")
+    dot, comma = value.rfind("."), value.rfind(",")
+    if dot >= 0 and comma >= 0:
+        decimal_sep = "." if dot > comma else ","
+        thousands = "," if decimal_sep == "." else "."
+        return value.replace(thousands, "").replace(decimal_sep, ".")
+    for sep in (".", ","):
+        if sep in value:
+            if value.count(sep) > 1 or len(value) - value.rfind(sep) - 1 == 3:
+                return value.replace(sep, "")
+            return value.replace(sep, ".")
+    return value
+
+
 def _parse_amount(raw, key: str) -> float:
-    value = (raw or "").strip().replace(",", "") or "0"
+    value = _normalize_number(str(raw or "")) or "0"
     try:
         amt = round(float(value))
-    except ValueError:
-        raise ValueError(f"{key} bukan angka: '{value}'") from None
+    except (ValueError, OverflowError):  # OverflowError: "inf"
+        raise ValueError(f"{key} bukan angka: '{raw}'") from None
     if amt < 0:
         raise ValueError(f"{key} negatif")
+    if amt > MAX_MONEY:
+        raise ValueError(f"{key} terlalu besar")
     return float(amt)
 
 
@@ -84,14 +107,18 @@ async def import_statement(db: Session, file: UploadFile) -> dict:
 
             description = (row.get("keterangan") or "").strip()[:500] or None
 
-            dup = db.execute(
-                select(BankStatementLine).where(
-                    BankStatementLine.tx_date == tx_date,
-                    BankStatementLine.amount_in == amount_in,
-                    BankStatementLine.amount_out == amount_out,
-                    BankStatementLine.description == description,
+            dup = (
+                db.execute(
+                    select(BankStatementLine).where(
+                        BankStatementLine.tx_date == tx_date,
+                        BankStatementLine.amount_in == amount_in,
+                        BankStatementLine.amount_out == amount_out,
+                        BankStatementLine.description == description,
+                    )
                 )
-            ).scalar_one_or_none()
+                .scalars()
+                .first()
+            )
             if dup is not None:
                 duplicates.append({"row": idx, "detail": f"Baris identik sudah diimpor ({dup.id})"})
                 continue
@@ -456,6 +483,18 @@ def unmatch_line(db: Session, *, user, line_id: str) -> dict:
     line = db.get(BankStatementLine, parse_uuid(line_id))
     if line is None:
         raise HTTPException(status_code=404, detail="Baris statement tidak ditemukan")
+    if line.status == StatementLineStatus.ignored:
+        # Batal abaikan: baris kembali terbuka dan usulannya dihitung ulang.
+        _suggest_match(db, line)
+        db.commit()
+        audit.log_event(
+            db,
+            action="bank_statement.unignored",
+            entity_type="bank_statement_line",
+            entity_id=line.id,
+            detail={"by": getattr(user, "email", "?")},
+        )
+        return {"id": str(line.id), "status": line.status.value}
     if line.status != StatementLineStatus.matched:
         raise HTTPException(status_code=409, detail="Baris belum tercocok")
     detail = {
@@ -493,6 +532,7 @@ def ignore_line(db: Session, *, user, line_id: str) -> dict:
         raise HTTPException(status_code=409, detail="Baris sudah tercocok — tidak bisa diabaikan")
     line.status = StatementLineStatus.ignored
     line.suggested_tx_id = None
+    line.suggested_journal_id = None
     line.match_reason = "Diabaikan manual"
     db.commit()
     audit.log_event(
