@@ -43,6 +43,19 @@ def _sandbox_settings():
     return patch.object(settings, "esign_provider", "sandbox")
 
 
+RETURN_EMAILS = "dokumen.hr@example.com"
+
+
+def _set_return_emails(client, headers) -> None:
+    """Tenant wajib mengisi alamat pengembalian sebelum mengirim dokumen HR."""
+    resp = client.put(
+        "/api/v1/recruitment/hr-document-settings",
+        headers=headers,
+        json={"return_emails": RETURN_EMAILS},
+    )
+    assert resp.status_code == 200, resp.text
+
+
 def _send(client, headers, contract_id, name="Budi", email="budi@example.com"):
     """Kirim kontrak ke TTE dengan storage & SMTP di-mock.
 
@@ -83,6 +96,7 @@ def test_send_tanpa_konfigurasi_mengembalikan_503(client):
     ESIGN_PROVIDER di .env (fragile; nilainya bisa "sandbox" di lingkungan
     dev/demo yang sudah mengaktifkan TTE)."""
     headers = _auth_header(client)
+    _set_return_emails(client, headers)
     contract_id = _employee_with_contract(client, headers)
     settings = get_settings()
     with patch.object(settings, "esign_provider", None):
@@ -114,6 +128,7 @@ def test_send_contract_gagal_tanpa_smtp(client):
 
 def test_send_sukses_dan_anti_duplikat(client):
     headers = _auth_header(client)
+    _set_return_emails(client, headers)
     contract_id = _employee_with_contract(client, headers)
     settings = get_settings()
 
@@ -140,12 +155,12 @@ def test_send_sukses_dan_anti_duplikat(client):
 
         # Email asli terkirim ke penandatangan, lampiran dokumen kontrak,
         # menyebut email tujuan pengembalian dokumen yang sudah
-        # ditandatangani (default "brian.fahmi@spcgroup.co.id").
+        # ditandatangani.
         assert send_email.call_count == 1
         args, kwargs = send_email.call_args
         assert args[0] == "budi@example.com"
         assert kwargs["attachment_bytes"] == _CONTRACT_TEXT
-        assert "brian.fahmi@spcgroup.co.id" in args[2]
+        assert RETURN_EMAILS in args[2]
 
         # Permintaan kedua untuk kontrak yang sama harus ditolak
         duplicate = _send(client, headers, contract_id)
@@ -161,6 +176,7 @@ def test_send_sukses_dan_anti_duplikat(client):
 
 def test_simulate_complete_mengubah_kontrak_jadi_ttd(client):
     headers = _auth_header(client)
+    _set_return_emails(client, headers)
     contract_id = _employee_with_contract(client, headers)
 
     with _sandbox_settings():
@@ -185,6 +201,7 @@ def test_simulate_complete_mengubah_kontrak_jadi_ttd(client):
 
 def test_webhook_hmac_valid_mengubah_status(client):
     headers = _auth_header(client)
+    _set_return_emails(client, headers)
     contract_id = _employee_with_contract(client, headers)
 
     secret = "rahasia-webhook-test"

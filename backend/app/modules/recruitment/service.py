@@ -1007,6 +1007,22 @@ def get_hr_document_settings(db: Session) -> HrDocumentSettings:
     return settings
 
 
+def require_return_emails(db: Session) -> str:
+    """Alamat pengembalian dokumen HR; 422 bila tenant belum mengisinya."""
+    # Dibaca langsung (bukan get-or-create): pembuatan barisnya melakukan commit
+    # dan akan ikut menyimpan perubahan pemanggil yang lalu ditolak di sini.
+    return_emails = (db.execute(select(HrDocumentSettings.return_emails)).scalar() or "").strip()
+    if not return_emails:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "Email pengembalian dokumen HR belum diisi. Minta admin/management "
+                "mengisinya di halaman Job Order, menu Pengaturan Email Dokumen HR"
+            ),
+        )
+    return return_emails
+
+
 def update_hr_document_settings(db: Session, return_emails: str) -> HrDocumentSettings:
     settings = get_hr_document_settings(db)
     settings.return_emails = return_emails.strip()[:500]
@@ -1070,6 +1086,7 @@ def send_offering_letter(db: Session, placement_id: str, payload: OfferingSendIn
             ),
         )
 
+    return_emails = require_return_emails(db)
     pdf_bytes = _offering_letter_pdf(
         db, placement, candidate, jo, client, float(placement.offered_salary)
     )
@@ -1090,7 +1107,6 @@ def send_offering_letter(db: Session, placement_id: str, payload: OfferingSendIn
 
     tenant = db.get(Tenant, placement.tenant_id)
     tenant_name = tenant.name if tenant else "perusahaan kami"
-    return_emails = get_hr_document_settings(db).return_emails
     sign_note = (
         f"\n\nAnda juga bisa menandatangani secara elektronik lewat tautan berikut: "
         f"{request.sign_url}"

@@ -108,6 +108,7 @@ def test_akun_tenant_lain_tidak_bisa_jadi_pewawancara_atau_pemilik_lead(client):
 
 def test_status_ttd_final_tidak_mundur_oleh_webhook_terlambat(client):
     headers = _auth_header(client)
+    _set_return_emails(client, headers)
     contract_id = _employee_with_contract(client, headers)
     secret = "rahasia-webhook-test"
     settings = get_settings()

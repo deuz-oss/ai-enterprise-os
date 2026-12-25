@@ -619,8 +619,12 @@ def test_public_apply_does_not_overwrite_existing_candidate(client):
             files={"file": ("cv.png", b"png", "image/png")},
         )
     assert resp.status_code == 200, resp.text
-    row = client.get(f"/api/v1/recruitment/candidates/{ids[0]}", headers=admin).json()
-    assert (row["full_name"], row["phone"], row["city"]) == ("Siti Asli", "0811", "Medan")
+    rows = [client.get(f"/api/v1/recruitment/candidates/{i}", headers=admin).json() for i in ids]
+    assert [r["full_name"] for r in rows] == ["Siti Asli", "Siti Kembar"]
+    assert [r["phone"] for r in rows] == ["0811", "0811"]
+    # Hanya kolom kosong yang terisi, di satu kandidat (keduanya dibuat pada
+    # detik yang sama, jadi mana yang "tertua" tidak pasti di SQLite).
+    assert sorted(str(r["city"]) for r in rows) == ["Medan", "None"]
 
 
 # ---------- Presales ----------

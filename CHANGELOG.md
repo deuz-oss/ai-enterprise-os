@@ -23,6 +23,8 @@ Sumber: pembacaan seluruh modul backend, uji acak seluruh endpoint di PostgreSQL
 - **Sinkron Google:** menyinkronkan satu lead tidak lagi memotong riwayat email dan jadwal lead berikutnya.
 - **Dashboard:** kontrak yang sudah diperpanjang dan invoice batal tidak ikut dihitung; slip yang belum final tidak terlihat karyawan; halaman tidak lagi memanggil endpoint staf sebelum profil termuat.
 - **Validasi:** angka, tanggal, dan teks di luar batas mendapat 422 dengan pesan, bukan galat 500; pelanggaran batasan database menjadi 409/422 (`app/core/db_errors.py`).
+- **Email pengembalian dokumen HR** tidak lagi berisi satu alamat bawaan untuk semua tenant: kosong sampai diisi di Pengaturan Email Dokumen HR (halaman Job Order), dan surat penawaran/kontrak ditolak dikirim selama masih kosong. Nilai yang sudah tersimpan tidak diubah.
+- **KPI:** permintaan bersamaan pertama ke pengaturan KPI tidak lagi gagal.
 - **Dependensi frontend:** `npm audit fix` untuk paket yang bisa diperbarui tanpa perubahan besar.
 
 ### Added — Audit 2026-11-11 Phase 3-6 (lanjutan): pencarian server, aksi massal, Payroll mobile, wallet Decimal, Xendit, AI gaji & absensi

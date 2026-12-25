@@ -1022,7 +1022,7 @@ def send_contract_for_signature(
     from app.modules.esign.service import send_contract as esign_send_contract
     from app.modules.notifications.service import send_raw_email_with_attachment
     from app.modules.platform.models import Tenant
-    from app.modules.recruitment.service import get_hr_document_settings
+    from app.modules.recruitment.service import require_return_emails
 
     contract = _get_contract(db, contract_id)
     if not contract.object_key:
@@ -1037,6 +1037,7 @@ def send_contract_for_signature(
                 "mengaktifkan pengiriman email"
             ),
         )
+    return_emails = require_return_emails(db)
     employee = _get_employee(db, str(contract.employee_id))
     file_bytes = storage.get_object(contract.object_key)
 
@@ -1044,7 +1045,6 @@ def send_contract_for_signature(
 
     tenant = db.get(Tenant, contract.tenant_id)
     tenant_name = tenant.name if tenant else "perusahaan kami"
-    return_emails = get_hr_document_settings(db).return_emails
     sign_note = (
         f"\n\nAnda juga bisa menandatangani secara elektronik lewat tautan berikut: "
         f"{request.sign_url}"
